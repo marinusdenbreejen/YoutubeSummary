@@ -627,6 +627,52 @@ function findTranscriptControl(): Element | null {
   );
 }
 
+function findVisibleTranscriptPanelElement(): Element | null {
+  const panel = document.querySelector(
+    'ytd-engagement-panel-section-list-renderer[target-id*="transcript"]'
+  );
+  return panel && isElementVisible(panel) ? panel : null;
+}
+
+function findTranscriptPanelCloseControl(panel: Element): Element | null {
+  const closeSelectors = [
+    "#dismiss-button button",
+    "#dismiss-button",
+    'button[aria-label*="Close" i]',
+    '[role="button"][aria-label*="Close" i]',
+    'button[title*="Close" i]',
+    'button[aria-label*="Dismiss" i]',
+    '[role="button"][aria-label*="Dismiss" i]',
+    'button[aria-label*="Sluiten" i]',
+    '[role="button"][aria-label*="Sluiten" i]',
+  ];
+
+  for (const selector of closeSelectors) {
+    const control = panel.querySelector(selector);
+    if (control && isElementVisible(control)) {
+      return control;
+    }
+  }
+
+  return null;
+}
+
+async function closeTranscriptPanelAfterExtraction(logs: string[]): Promise<void> {
+  const panel = findVisibleTranscriptPanelElement();
+  if (!panel) {
+    return;
+  }
+
+  const closeControl = findTranscriptPanelCloseControl(panel);
+  if (!closeControl || !clickElement(closeControl)) {
+    logs.push("[transcript_panel] Could not close YouTube transcript panel automatically.");
+    return;
+  }
+
+  logs.push("[transcript_panel] Closed YouTube transcript panel after extraction.");
+  await wait(250);
+}
+
 async function waitForVisibleTranscriptSegments(maxWaitMs: number): Promise<TranscriptSegment[]> {
   const startedAt = Date.now();
   while (Date.now() - startedAt < maxWaitMs) {
@@ -642,6 +688,7 @@ async function waitForVisibleTranscriptSegments(maxWaitMs: number): Promise<Tran
 
 async function extractTranscriptByOpeningPanel(): Promise<{ logs: string[]; segments: TranscriptSegment[] }> {
   const logs: string[] = [];
+  let openedTranscriptPanel = false;
   let control = findTranscriptControl();
   logs.push(`[transcript_panel] Transcript control before expanding description=${control ? "found" : "missing"}.`);
 
@@ -661,10 +708,17 @@ async function extractTranscriptByOpeningPanel(): Promise<{ logs: string[]; segm
     return { logs, segments: [] };
   }
 
+  openedTranscriptPanel = true;
   logs.push("[transcript_panel] Clicked YouTube transcript control and waiting for rendered segments.");
-  const segments = await waitForVisibleTranscriptSegments(6000);
-  logs.push(`[transcript_panel] Found ${segments.length} rendered segment(s) after opening panel.`);
-  return { logs, segments };
+  try {
+    const segments = await waitForVisibleTranscriptSegments(6000);
+    logs.push(`[transcript_panel] Found ${segments.length} rendered segment(s) after opening panel.`);
+    return { logs, segments };
+  } finally {
+    if (openedTranscriptPanel) {
+      await closeTranscriptPanelAfterExtraction(logs);
+    }
+  }
 }
 
 async function extractTranscriptFromTextTracks(): Promise<TranscriptSegment[]> {
@@ -689,7 +743,7 @@ async function extractTranscriptFromTextTracks(): Promise<TranscriptSegment[]> {
     preferredTrack.mode = "hidden";
   }
 
-  for (let attempt = 0; attempt < 8; attempt += 1) {
+  for (let attempt = 0; attempt < 4; attempt += 1) {
     const cues = preferredTrack.cues ?? preferredTrack.activeCues;
     if (cues && cues.length) {
       const segments = Array.from(cues).map((cue) => {
@@ -1228,39 +1282,14 @@ export async function extractTranscriptDetailed(videoId?: string): Promise<Trans
     return { segments, source: "visible_panel", attemptedSources, logs };
   }
 
-  logs.push("[visible_panel] Waiting 500ms and trying the visible transcript scan again.");
-  await wait(500);
+  logs.push("[visible_panel] Waiting 250ms and trying the visible transcript scan again.");
+  await wait(250);
   segments = findVisibleTranscriptSegments();
   logs.push(`[visible_panel] Found ${segments.length} segment(s) on second scan.`);
   segments = finalizeExtractedSegments("visible_panel", segments, logs);
   if (segments.length) {
     logs.push("[visible_panel] Success.");
     return { segments, source: "visible_panel", attemptedSources, logs };
-  }
-
-  attemptedSources.push("transcript_panel");
-  logs.push("[transcript_panel] Trying to open YouTube's transcript panel.");
-  const transcriptPanelResult = await extractTranscriptByOpeningPanel();
-  logs.push(...transcriptPanelResult.logs);
-  segments = transcriptPanelResult.segments;
-  logs.push(`[transcript_panel] Extracted ${segments.length} segment(s).`);
-  segments = finalizeExtractedSegments("transcript_panel", segments, logs);
-  if (segments.length) {
-    logs.push("[transcript_panel] Success.");
-    return { segments, source: "transcript_panel", attemptedSources, logs };
-  }
-
-  attemptedSources.push("text_tracks");
-  const video = document.querySelector("video") as HTMLVideoElement | null;
-  logs.push(
-    `[text_tracks] Video element ${video ? "found" : "not found"}. textTracks=${video?.textTracks?.length ?? 0}.`
-  );
-  segments = await extractTranscriptFromTextTracks();
-  logs.push(`[text_tracks] Extracted ${segments.length} segment(s).`);
-  segments = finalizeExtractedSegments("text_tracks", segments, logs);
-  if (segments.length) {
-    logs.push("[text_tracks] Success.");
-    return { segments, source: "text_tracks", attemptedSources, logs };
   }
 
   attemptedSources.push("page_capture");
@@ -1306,6 +1335,31 @@ export async function extractTranscriptDetailed(videoId?: string): Promise<Trans
   if (segments.length) {
     logs.push("[innertube] Success.");
     return { segments, source: "innertube_transcript", attemptedSources, logs };
+  }
+
+  attemptedSources.push("text_tracks");
+  const video = document.querySelector("video") as HTMLVideoElement | null;
+  logs.push(
+    `[text_tracks] Video element ${video ? "found" : "not found"}. textTracks=${video?.textTracks?.length ?? 0}.`
+  );
+  segments = await extractTranscriptFromTextTracks();
+  logs.push(`[text_tracks] Extracted ${segments.length} segment(s).`);
+  segments = finalizeExtractedSegments("text_tracks", segments, logs);
+  if (segments.length) {
+    logs.push("[text_tracks] Success.");
+    return { segments, source: "text_tracks", attemptedSources, logs };
+  }
+
+  attemptedSources.push("transcript_panel");
+  logs.push("[transcript_panel] Trying to open YouTube's transcript panel as a last resort.");
+  const transcriptPanelResult = await extractTranscriptByOpeningPanel();
+  logs.push(...transcriptPanelResult.logs);
+  segments = transcriptPanelResult.segments;
+  logs.push(`[transcript_panel] Extracted ${segments.length} segment(s).`);
+  segments = finalizeExtractedSegments("transcript_panel", segments, logs);
+  if (segments.length) {
+    logs.push("[transcript_panel] Success.");
+    return { segments, source: "transcript_panel", attemptedSources, logs };
   }
 
   logs.push("[done] No transcript source returned usable segments.");

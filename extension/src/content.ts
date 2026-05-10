@@ -30,6 +30,7 @@ let lastUrl = location.href;
 let injectionInFlight = false;
 let activeOperationId = 0;
 let lastNavigationAt = Date.now();
+let injectionBurstTimerIds: number[] = [];
 
 type SummarizeOptions = {
   forceTranscriptRefresh?: boolean;
@@ -90,7 +91,7 @@ function setButtonState(state: "idle" | "loading" | "done" | "error"): void {
           : "Summarize";
 }
 
-export async function waitForYouTubeActionsContainer(): Promise<Element> {
+export async function waitForYouTubeActionsContainer(timeoutMs = 5000): Promise<Element> {
   const existing = findActionsContainer();
   if (existing) {
     return existing;
@@ -100,7 +101,7 @@ export async function waitForYouTubeActionsContainer(): Promise<Element> {
     const timeoutId = window.setTimeout(() => {
       observer.disconnect();
       reject(new Error("Timed out waiting for YouTube actions container."));
-    }, 15000);
+    }, timeoutMs);
 
     const observer = new MutationObserver(() => {
       const found = findActionsContainer();
@@ -125,6 +126,15 @@ function createSummarizeButton(): HTMLButtonElement {
     void summarizeCurrentVideo();
   });
   return button;
+}
+
+function scheduleButtonInjectionBurst(): void {
+  injectionBurstTimerIds.forEach((timerId) => window.clearTimeout(timerId));
+  injectionBurstTimerIds = [0, 150, 400, 900, 1600, 3000, 6000].map((delay) =>
+    window.setTimeout(() => {
+      void injectSummarizeButtonSafely();
+    }, delay)
+  );
 }
 
 function sendMessage<TResponse>(message: ExtensionMessage): Promise<TResponse> {
@@ -353,6 +363,7 @@ async function summarizeCurrentVideoWithOptions(
   }
 
   sidebar.setSidebarStatus("Summarizing transcript...");
+  sidebar.renderSummaryLoading("Creating summary...");
   try {
     const summary = await requestSummary(video, transcript, options);
     if (!isActiveVideoOperation(operationId, videoId)) {
@@ -487,15 +498,23 @@ export async function injectSummarizeButton(): Promise<void> {
     const existing = container.querySelector(".ytobs-summary-button") as HTMLButtonElement | null;
     if (existing) {
       summarizeButton = existing;
+      summarizeButton.classList.remove("ytobs-summary-button-floating");
       currentVideoId = videoId;
       return;
     }
 
-    if (videoId === currentVideoId && summarizeButton?.isConnected) {
+    if (
+      videoId === currentVideoId &&
+      summarizeButton?.isConnected &&
+      container.contains(summarizeButton)
+    ) {
       return;
     }
 
-    summarizeButton = createSummarizeButton();
+    if (!summarizeButton || !summarizeButton.isConnected) {
+      summarizeButton = createSummarizeButton();
+    }
+    summarizeButton.classList.remove("ytobs-summary-button-floating");
     container.append(summarizeButton);
     currentVideoId = videoId;
   } finally {
@@ -512,7 +531,7 @@ function resetForNewVideo(): void {
   sidebar.resetForVideo();
   sidebar.closeSidebar();
   void clearCapturedResponsesSafely();
-  void injectSummarizeButtonSafely();
+  scheduleButtonInjectionBurst();
 }
 
 function syncWithNavigation(): void {
@@ -555,11 +574,14 @@ export function observeYouTubeNavigation(): void {
   });
 
   document.addEventListener("yt-navigate-finish", () => {
+    lastNavigationAt = Date.now();
     syncWithNavigation();
+    scheduleButtonInjectionBurst();
   });
 
   document.addEventListener("yt-page-data-updated", () => {
     syncWithNavigation();
+    scheduleButtonInjectionBurst();
   });
 
   window.setInterval(() => {
@@ -586,5 +608,5 @@ sidebar.setQuestionSubmitHandler((question, segments) => {
   void answerTranscriptQuestion(question, segments);
 });
 
-void injectSummarizeButtonSafely();
+scheduleButtonInjectionBurst();
 observeYouTubeNavigation();

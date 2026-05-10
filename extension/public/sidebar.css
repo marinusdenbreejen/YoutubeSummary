@@ -3,6 +3,10 @@
   top: 56px;
   right: 20px;
   width: min(560px, calc(100vw - 32px));
+  height: min(760px, calc(100vh - 72px));
+  min-width: 360px;
+  min-height: 420px;
+  max-width: calc(100vw - 32px);
   max-height: calc(100vh - 72px);
   z-index: 2147483647;
   display: none;
@@ -12,6 +16,7 @@
   border-radius: 24px;
   box-shadow: 0 28px 80px rgba(15, 23, 42, 0.28);
   overflow: hidden;
+  resize: both;
   border: 1px solid rgba(148, 163, 184, 0.3);
   font-family:
     "Segoe UI",
@@ -91,10 +96,24 @@
 
 .ytobs-status,
 .ytobs-error {
+  display: flex;
+  align-items: center;
+  gap: 10px;
   padding: 14px 20px;
   font-size: 15px;
   line-height: 1.45;
   border-bottom: 1px solid #e2e8f0;
+}
+
+.ytobs-status[data-loading="true"]::before {
+  content: "";
+  width: 16px;
+  height: 16px;
+  flex: 0 0 auto;
+  border-radius: 999px;
+  border: 2px solid #bfdbfe;
+  border-top-color: #1d4ed8;
+  animation: ytobs-spin 0.8s linear infinite;
 }
 
 .ytobs-error {
@@ -103,6 +122,8 @@
 }
 
 .ytobs-body {
+  flex: 1 1 auto;
+  min-height: 0;
   padding: 20px;
   overflow: auto;
   line-height: 1.65;
@@ -348,6 +369,36 @@
   font-size: 16px;
 }
 
+.ytobs-spinner-card {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  padding: 18px;
+  border-radius: 18px;
+  background: linear-gradient(135deg, rgba(219, 234, 254, 0.9), rgba(248, 250, 252, 0.95));
+  border: 1px solid rgba(147, 197, 253, 0.6);
+  color: #1e293b;
+}
+
+.ytobs-spinner-card-compact {
+  padding: 14px;
+}
+
+.ytobs-spinner {
+  width: 28px;
+  height: 28px;
+  flex: 0 0 auto;
+  border-radius: 999px;
+  border: 3px solid #bfdbfe;
+  border-top-color: #0f3ea8;
+  animation: ytobs-spin 0.8s linear infinite;
+}
+
+.ytobs-spinner-text {
+  font-weight: 700;
+  line-height: 1.45;
+}
+
 .ytobs-log {
   margin: 14px 0 0;
   padding: 14px 16px;
@@ -382,6 +433,16 @@
   background: #475569;
 }
 
+.ytobs-summary-button[data-state="loading"]::before {
+  content: "";
+  width: 14px;
+  height: 14px;
+  border-radius: 999px;
+  border: 2px solid rgba(255, 255, 255, 0.38);
+  border-top-color: white;
+  animation: ytobs-spin 0.8s linear infinite;
+}
+
 .ytobs-summary-button[data-state="done"] {
   background: #166534;
 }
@@ -404,12 +465,22 @@
     top: 12px;
     right: 12px;
     left: 12px;
+    height: auto;
+    min-width: 0;
+    min-height: 0;
     width: auto;
     max-height: calc(100vh - 24px);
+    resize: none;
   }
 
   .ytobs-summary-button-floating {
     right: 12px;
     bottom: 12px;
+  }
+}
+
+@keyframes ytobs-spin {
+  to {
+    transform: rotate(360deg);
   }
 }

@@ -434,8 +434,9 @@ class SidebarController {
     this.setActiveTab("transcript");
   }
 
-  setSidebarStatus(message: string): void {
+  setSidebarStatus(message: string, loading = false): void {
     this.status.className = "ytobs-status";
+    this.status.dataset.loading = String(loading);
     this.status.textContent = message;
   }
 
@@ -472,10 +473,31 @@ class SidebarController {
   renderSummary(markdown: string): void {
     this.currentMarkdown = markdown;
     this.status.className = "ytobs-status";
+    this.status.dataset.loading = "false";
     this.status.textContent = "Result ready.";
     this.summaryContent.replaceChildren(renderMarkdown(markdown));
     this.questionAnswer.replaceChildren();
     this.setActiveTab("summary");
+  }
+
+  renderSummaryLoading(message: string): void {
+    this.currentMarkdown = "";
+    this.setSidebarStatus(message, true);
+    this.summaryContent.replaceChildren();
+
+    const loadingCard = document.createElement("div");
+    loadingCard.className = "ytobs-spinner-card";
+
+    const spinner = document.createElement("div");
+    spinner.className = "ytobs-spinner";
+    spinner.setAttribute("aria-hidden", "true");
+
+    const text = document.createElement("div");
+    text.className = "ytobs-spinner-text";
+    text.textContent = "Building the summary from the captured transcript...";
+
+    loadingCard.append(spinner, text);
+    this.summaryContent.append(loadingCard);
   }
 
   renderNotice(markdown: string): void {
@@ -488,10 +510,16 @@ class SidebarController {
     this.questionButton.textContent = "Asking...";
     this.questionAnswer.replaceChildren();
     const loading = document.createElement("div");
-    loading.className = "ytobs-empty";
-    loading.textContent = `Answering from transcript text only: ${question}`;
+    loading.className = "ytobs-spinner-card ytobs-spinner-card-compact";
+    const spinner = document.createElement("div");
+    spinner.className = "ytobs-spinner";
+    spinner.setAttribute("aria-hidden", "true");
+    const text = document.createElement("div");
+    text.className = "ytobs-spinner-text";
+    text.textContent = `Answering from transcript text only: ${question}`;
+    loading.append(spinner, text);
     this.questionAnswer.append(loading);
-    this.setSidebarStatus("Answering from transcript text...");
+    this.setSidebarStatus("Answering from transcript text...", true);
     this.setActiveTab("summary");
   }
 
@@ -506,6 +534,7 @@ class SidebarController {
 
   renderError(message: string, details?: string): void {
     this.status.className = "ytobs-error";
+    this.status.dataset.loading = "false";
     this.status.textContent = details ? `${message} ${details}` : message;
     this.questionButton.disabled = false;
     this.questionButton.textContent = "Ask";
@@ -515,6 +544,7 @@ class SidebarController {
     this.currentTranscript = [];
     this.transcriptTextarea.value = "";
     this.status.className = "ytobs-error";
+    this.status.dataset.loading = "false";
     this.status.textContent =
       "Could not find the transcript automatically. If it is visible on the page, switch tabs or paste/edit it below and continue.";
     this.setActiveTab("transcript");
