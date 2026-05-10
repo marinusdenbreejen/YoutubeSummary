@@ -11,6 +11,8 @@ const PANEL_VERSION = `v${APP_VERSION}`;
 const TIMESTAMP_PATTERN =
   /(?:\b|\[|\()((?:\d{1,2}:)?\d{1,2}:\d{2})(?:\b|\]|\))/g;
 const BOLD_PATTERN = /\*\*(.+?)\*\*/g;
+const MIN_PANEL_WIDTH = 360;
+const MIN_PANEL_HEIGHT = 420;
 
 function parseTimestampToSeconds(timeText: string): number | null {
   const parts = timeText.split(":").map((part) => Number(part));
@@ -166,15 +168,11 @@ class SidebarController {
   private tabPanels: Record<SidebarTab, HTMLDivElement>;
   private summaryContent: HTMLDivElement;
   private transcriptTextarea: HTMLTextAreaElement;
-  private transcriptSubmitButton: HTMLButtonElement;
-  private transcriptTestButton: HTMLButtonElement;
-  private debugButton: HTMLButtonElement;
   private transcriptLog: HTMLPreElement;
   private questionInput: HTMLTextAreaElement;
   private questionButton: HTMLButtonElement;
   private questionAnswer: HTMLDivElement;
   private footer: HTMLDivElement;
-  private copyButton: HTMLButtonElement;
   private retryButton: HTMLButtonElement;
   private manualSubmitHandler: ManualSubmitHandler | null = null;
   private retryHandler: RetryHandler | null = null;
@@ -183,7 +181,6 @@ class SidebarController {
   private currentMarkdown = "";
   private currentTranscript: TranscriptSegment[] = [];
   private activeTab: SidebarTab = "summary";
-  private debugOpen = false;
 
   constructor() {
     this.panel = document.createElement("div");
@@ -192,6 +189,7 @@ class SidebarController {
 
     const header = document.createElement("div");
     header.className = "ytobs-header";
+    header.addEventListener("pointerdown", (event) => this.startPanelMove(event));
 
     const titleGroup = document.createElement("div");
     titleGroup.className = "ytobs-title-group";
@@ -249,57 +247,32 @@ class SidebarController {
     const transcriptPanel = document.createElement("div");
     transcriptPanel.className = "ytobs-tab-panel";
 
+    const transcriptCopyButton = this.createPanelCopyButton("Copy transcript", () =>
+      this.copyTranscript()
+    );
+
     this.transcriptTextarea = document.createElement("textarea");
     this.transcriptTextarea.className = "ytobs-manual-textarea";
     this.transcriptTextarea.placeholder =
       "The transcript will appear here. You can also paste or edit it before using it for a summary.";
 
-    this.transcriptSubmitButton = document.createElement("button");
-    this.transcriptSubmitButton.type = "button";
-    this.transcriptSubmitButton.className = "ytobs-button";
-    this.transcriptSubmitButton.textContent = "Use transcript";
-    this.transcriptSubmitButton.addEventListener("click", () => {
-      const segments = textToTranscript(this.transcriptTextarea.value);
-      if (!segments.length) {
-        this.renderError("Paste at least one transcript line before summarizing.");
-        this.setActiveTab("transcript");
-        return;
-      }
-      this.manualSubmitHandler?.(segments);
-    });
-
-    this.transcriptTestButton = document.createElement("button");
-    this.transcriptTestButton.type = "button";
-    this.transcriptTestButton.className = "ytobs-button ytobs-button-secondary";
-    this.transcriptTestButton.textContent = "Test transcript";
-    this.transcriptTestButton.addEventListener("click", () => {
-      this.transcriptTestHandler?.();
-    });
-
-    this.debugButton = document.createElement("button");
-    this.debugButton.type = "button";
-    this.debugButton.className = "ytobs-button ytobs-button-secondary";
-    this.debugButton.textContent = "Debug";
-    this.debugButton.addEventListener("click", () => {
-      this.setDebugOpen(!this.debugOpen);
-    });
-
     this.transcriptLog = document.createElement("pre");
     this.transcriptLog.className = "ytobs-log";
     this.transcriptLog.hidden = true;
-    this.transcriptLog.textContent =
-      "Frontend transcript log will appear here.\nUse 'Test transcript' to run frontend-only extraction.";
+    this.transcriptLog.textContent = "Frontend transcript log will appear here.";
 
     transcriptPanel.append(
+      transcriptCopyButton,
       this.transcriptTextarea,
-      this.transcriptSubmitButton,
-      this.transcriptTestButton,
-      this.debugButton,
       this.transcriptLog
     );
 
     const summaryPanel = document.createElement("div");
     summaryPanel.className = "ytobs-tab-panel";
+
+    const summaryCopyButton = this.createPanelCopyButton("Copy summary", () =>
+      this.copySummary()
+    );
 
     this.summaryContent = document.createElement("div");
     this.summaryContent.className = "ytobs-summary";
@@ -353,23 +326,12 @@ class SidebarController {
       this.questionAnswer
     );
 
-    summaryPanel.append(this.summaryContent, questionBox);
+    summaryPanel.append(summaryCopyButton, this.summaryContent, questionBox);
 
     body.append(tabs, transcriptPanel, summaryPanel);
 
     this.footer = document.createElement("div");
     this.footer.className = "ytobs-footer";
-
-    this.copyButton = document.createElement("button");
-    this.copyButton.type = "button";
-    this.copyButton.className = "ytobs-copy";
-    this.copyButton.textContent = "Copy result";
-    this.copyButton.addEventListener("click", async () => {
-      if (this.currentMarkdown) {
-        await navigator.clipboard.writeText(this.currentMarkdown);
-        this.setSidebarStatus("Result copied to clipboard.");
-      }
-    });
 
     this.retryButton = document.createElement("button");
     this.retryButton.type = "button";
@@ -379,8 +341,9 @@ class SidebarController {
       this.retryHandler?.();
     });
 
-    this.footer.append(this.copyButton, this.retryButton);
+    this.footer.append(this.retryButton);
     this.panel.append(header, this.status, body, this.footer);
+    this.panel.append(this.createResizeHandle("left"), this.createResizeHandle("right"));
     document.documentElement.append(this.panel);
 
     this.tabButtons = {
@@ -393,6 +356,152 @@ class SidebarController {
     };
 
     this.setActiveTab("transcript");
+  }
+
+  private createPanelCopyButton(label: string, handler: () => Promise<void>): HTMLButtonElement {
+    const button = document.createElement("button");
+    button.type = "button";
+    button.className = "ytobs-panel-copy";
+    button.textContent = label;
+    button.addEventListener("click", () => {
+      void handler();
+    });
+    return button;
+  }
+
+  private async copyTranscript(): Promise<void> {
+    const text = this.transcriptTextarea.value.trim();
+    if (!text) {
+      this.setSidebarStatus("No transcript to copy yet.");
+      return;
+    }
+
+    await navigator.clipboard.writeText(text);
+    this.setSidebarStatus("Transcript copied to clipboard.");
+  }
+
+  private async copySummary(): Promise<void> {
+    const text = this.currentMarkdown.trim() || this.summaryContent.textContent?.trim() || "";
+    if (!text) {
+      this.setSidebarStatus("No summary to copy yet.");
+      return;
+    }
+
+    await navigator.clipboard.writeText(text);
+    this.setSidebarStatus("Summary copied to clipboard.");
+  }
+
+  private createResizeHandle(side: "left" | "right"): HTMLDivElement {
+    const handle = document.createElement("div");
+    handle.className = `ytobs-resize-handle ytobs-resize-handle-${side}`;
+    handle.addEventListener("pointerdown", (event) => this.startPanelResize(event, side));
+    return handle;
+  }
+
+  private ensurePositionedPanel(): DOMRect {
+    const rect = this.panel.getBoundingClientRect();
+    this.panel.style.left = `${rect.left}px`;
+    this.panel.style.top = `${rect.top}px`;
+    this.panel.style.width = `${rect.width}px`;
+    this.panel.style.height = `${rect.height}px`;
+    this.panel.style.right = "auto";
+    this.panel.style.bottom = "auto";
+    return rect;
+  }
+
+  private keepPanelInsideViewport(left: number, top: number, width: number, height: number): {
+    left: number;
+    top: number;
+    width: number;
+    height: number;
+  } {
+    const maxWidth = Math.max(MIN_PANEL_WIDTH, window.innerWidth - 24);
+    const maxHeight = Math.max(MIN_PANEL_HEIGHT, window.innerHeight - 24);
+    const nextWidth = Math.min(Math.max(width, MIN_PANEL_WIDTH), maxWidth);
+    const nextHeight = Math.min(Math.max(height, MIN_PANEL_HEIGHT), maxHeight);
+    const nextLeft = Math.min(Math.max(left, 12), Math.max(12, window.innerWidth - nextWidth - 12));
+    const nextTop = Math.min(Math.max(top, 12), Math.max(12, window.innerHeight - nextHeight - 12));
+
+    return {
+      left: nextLeft,
+      top: nextTop,
+      width: nextWidth,
+      height: nextHeight,
+    };
+  }
+
+  private applyPanelFrame(frame: { left: number; top: number; width: number; height: number }): void {
+    this.panel.style.left = `${frame.left}px`;
+    this.panel.style.top = `${frame.top}px`;
+    this.panel.style.width = `${frame.width}px`;
+    this.panel.style.height = `${frame.height}px`;
+    this.panel.style.right = "auto";
+    this.panel.style.bottom = "auto";
+  }
+
+  private startPanelMove(event: PointerEvent): void {
+    if (event.button !== 0 || (event.target as Element | null)?.closest("button")) {
+      return;
+    }
+
+    const startRect = this.ensurePositionedPanel();
+    const startX = event.clientX;
+    const startY = event.clientY;
+    this.panel.setPointerCapture(event.pointerId);
+    this.panel.dataset.dragging = "true";
+    event.preventDefault();
+
+    const onPointerMove = (moveEvent: PointerEvent) => {
+      const frame = this.keepPanelInsideViewport(
+        startRect.left + moveEvent.clientX - startX,
+        startRect.top + moveEvent.clientY - startY,
+        startRect.width,
+        startRect.height
+      );
+      this.applyPanelFrame(frame);
+    };
+
+    const finish = () => {
+      this.panel.dataset.dragging = "false";
+      this.panel.removeEventListener("pointermove", onPointerMove);
+      this.panel.removeEventListener("pointerup", finish);
+      this.panel.removeEventListener("pointercancel", finish);
+    };
+
+    this.panel.addEventListener("pointermove", onPointerMove);
+    this.panel.addEventListener("pointerup", finish);
+    this.panel.addEventListener("pointercancel", finish);
+  }
+
+  private startPanelResize(event: PointerEvent, side: "left" | "right"): void {
+    if (event.button !== 0) {
+      return;
+    }
+
+    const startRect = this.ensurePositionedPanel();
+    const startX = event.clientX;
+    this.panel.setPointerCapture(event.pointerId);
+    this.panel.dataset.resizing = side;
+    event.preventDefault();
+
+    const onPointerMove = (moveEvent: PointerEvent) => {
+      const deltaX = moveEvent.clientX - startX;
+      const left = side === "left" ? startRect.left + deltaX : startRect.left;
+      const width = side === "left" ? startRect.width - deltaX : startRect.width + deltaX;
+      const frame = this.keepPanelInsideViewport(left, startRect.top, width, startRect.height);
+      this.applyPanelFrame(frame);
+    };
+
+    const finish = () => {
+      delete this.panel.dataset.resizing;
+      this.panel.removeEventListener("pointermove", onPointerMove);
+      this.panel.removeEventListener("pointerup", finish);
+      this.panel.removeEventListener("pointercancel", finish);
+    };
+
+    this.panel.addEventListener("pointermove", onPointerMove);
+    this.panel.addEventListener("pointerup", finish);
+    this.panel.addEventListener("pointercancel", finish);
   }
 
   setManualSubmitHandler(handler: ManualSubmitHandler): void {
@@ -426,8 +535,7 @@ class SidebarController {
     this.questionInput.value = "";
     this.questionAnswer.replaceChildren();
     this.summaryContent.textContent = "Transcript extraction results will appear here.";
-    this.transcriptLog.textContent =
-      "Frontend transcript log will appear here.\nUse 'Test transcript' to run frontend-only extraction.";
+    this.transcriptLog.textContent = "Frontend transcript log will appear here.";
     this.questionButton.disabled = false;
     this.questionButton.textContent = "Ask";
     this.setSidebarStatus("Ready.");
@@ -442,12 +550,6 @@ class SidebarController {
 
   setTranscriptLog(lines: string[]): void {
     this.transcriptLog.textContent = lines.join("\n");
-  }
-
-  private setDebugOpen(open: boolean): void {
-    this.debugOpen = open;
-    this.transcriptLog.hidden = !open;
-    this.debugButton.textContent = open ? "Hide debug" : "Debug";
   }
 
   setActiveTab(tab: SidebarTab): void {

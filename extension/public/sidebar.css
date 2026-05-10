@@ -16,7 +16,6 @@
   border-radius: 24px;
   box-shadow: 0 28px 80px rgba(15, 23, 42, 0.28);
   overflow: hidden;
-  resize: both;
   border: 1px solid rgba(148, 163, 184, 0.3);
   font-family:
     "Segoe UI",
@@ -36,6 +35,8 @@
   padding: 18px 20px;
   background: linear-gradient(135deg, #0f172a, #0f3ea8 60%, #1d4ed8);
   color: white;
+  cursor: move;
+  user-select: none;
 }
 
 .ytobs-title-group {
@@ -78,8 +79,8 @@
 
 .ytobs-close,
 .ytobs-button,
-.ytobs-copy,
-.ytobs-retry {
+.ytobs-retry,
+.ytobs-panel-copy {
   border: 0;
   border-radius: 999px;
   padding: 12px 16px;
@@ -92,6 +93,7 @@
   background: rgba(255, 255, 255, 0.14);
   color: white;
   min-width: 46px;
+  cursor: pointer;
 }
 
 .ytobs-status,
@@ -125,16 +127,20 @@
   flex: 1 1 auto;
   min-height: 0;
   padding: 20px;
-  overflow: auto;
+  overflow: hidden;
   line-height: 1.65;
   background:
     radial-gradient(circle at top right, rgba(59, 130, 246, 0.08), transparent 28%),
     linear-gradient(180deg, #f8fafc, #eef4ff);
-  display: grid;
-  gap: 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
 }
 
 .ytobs-tabs {
+  position: sticky;
+  top: 0;
+  z-index: 3;
   display: inline-flex;
   gap: 8px;
   padding: 6px;
@@ -162,11 +168,15 @@
 }
 
 .ytobs-tab-panel {
+  position: relative;
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow: auto;
   display: none;
   background: rgba(255, 255, 255, 0.92);
   border: 1px solid rgba(148, 163, 184, 0.2);
   border-radius: 18px;
-  padding: 18px;
+  padding: 54px 18px 18px;
   box-shadow: 0 12px 28px rgba(15, 23, 42, 0.06);
 }
 
@@ -237,13 +247,13 @@
 
 .ytobs-footer {
   display: flex;
+  justify-content: flex-end;
   gap: 10px;
   padding: 16px 20px 20px;
   border-top: 1px solid #e2e8f0;
   background: rgba(255, 255, 255, 0.96);
 }
 
-.ytobs-copy,
 .ytobs-retry,
 .ytobs-button,
 .ytobs-open-backend {
@@ -262,19 +272,35 @@
 }
 
 .ytobs-link {
-  color: #1d4ed8;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 52px;
+  color: #0f3ea8;
   cursor: pointer;
-  text-decoration: underline;
-  background: transparent;
-  border: 0;
-  padding: 0;
+  text-decoration: none;
+  background: #dbeafe;
+  border: 1px solid #bfdbfe;
+  border-radius: 999px;
+  padding: 2px 8px;
+  margin: 0 2px;
   font: inherit;
+  font-size: 0.88em;
+  font-weight: 800;
+  line-height: 1.5;
+  vertical-align: baseline;
+}
+
+.ytobs-link:hover,
+.ytobs-link:focus-visible {
+  background: #bfdbfe;
+  border-color: #60a5fa;
 }
 
 .ytobs-manual-textarea {
   width: 100%;
-  min-height: 320px;
-  resize: vertical;
+  min-height: 100%;
+  resize: none;
   box-sizing: border-box;
   border-radius: 16px;
   border: 1px solid #cbd5e1;
@@ -282,9 +308,32 @@
   font: inherit;
   font-size: 15px;
   line-height: 1.55;
-  margin-top: 14px;
-  margin-bottom: 12px;
+  margin: 0;
   background: #f8fafc;
+}
+
+.ytobs-panel-copy {
+  position: absolute;
+  top: 12px;
+  right: 14px;
+  z-index: 2;
+  padding: 8px 12px;
+  background: #0f172a;
+  color: white;
+  font-size: 13px;
+  opacity: 0;
+  transform: translateY(-4px);
+  pointer-events: none;
+  transition:
+    opacity 120ms ease,
+    transform 120ms ease;
+}
+
+.ytobs-tab-panel:hover .ytobs-panel-copy,
+.ytobs-tab-panel:focus-within .ytobs-panel-copy {
+  opacity: 1;
+  transform: translateY(0);
+  pointer-events: auto;
 }
 
 .ytobs-log[hidden] {
@@ -414,6 +463,41 @@
   overflow: auto;
 }
 
+.ytobs-resize-handle {
+  position: absolute;
+  top: 70px;
+  bottom: 18px;
+  width: 10px;
+  z-index: 4;
+  cursor: ew-resize;
+}
+
+.ytobs-resize-handle-left {
+  left: 0;
+}
+
+.ytobs-resize-handle-right {
+  right: 0;
+}
+
+.ytobs-resize-handle::after {
+  content: "";
+  position: absolute;
+  top: 50%;
+  left: 3px;
+  width: 3px;
+  height: 44px;
+  border-radius: 999px;
+  background: rgba(15, 23, 42, 0.18);
+  transform: translateY(-50%);
+  opacity: 0;
+  transition: opacity 120ms ease;
+}
+
+.ytobs-panel:hover .ytobs-resize-handle::after {
+  opacity: 1;
+}
+
 .ytobs-summary-button {
   display: inline-flex;
   align-items: center;
@@ -471,6 +555,10 @@
     width: auto;
     max-height: calc(100vh - 24px);
     resize: none;
+  }
+
+  .ytobs-resize-handle {
+    display: none;
   }
 
   .ytobs-summary-button-floating {
