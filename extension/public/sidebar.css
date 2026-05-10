@@ -1,0 +1,415 @@
+.ytobs-panel {
+  position: fixed;
+  top: 56px;
+  right: 20px;
+  width: min(560px, calc(100vw - 32px));
+  max-height: calc(100vh - 72px);
+  z-index: 2147483647;
+  display: none;
+  flex-direction: column;
+  background: #f8fafc;
+  color: #0f172a;
+  border-radius: 24px;
+  box-shadow: 0 28px 80px rgba(15, 23, 42, 0.28);
+  overflow: hidden;
+  border: 1px solid rgba(148, 163, 184, 0.3);
+  font-family:
+    "Segoe UI",
+    "SF Pro Text",
+    system-ui,
+    sans-serif;
+}
+
+.ytobs-panel[data-open="true"] {
+  display: flex;
+}
+
+.ytobs-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  padding: 18px 20px;
+  background: linear-gradient(135deg, #0f172a, #0f3ea8 60%, #1d4ed8);
+  color: white;
+}
+
+.ytobs-title-group {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.ytobs-title-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.ytobs-eyebrow {
+  font-size: 12px;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  opacity: 0.72;
+  font-weight: 700;
+}
+
+.ytobs-title {
+  font-size: 21px;
+  font-weight: 700;
+  line-height: 1.2;
+}
+
+.ytobs-version {
+  display: inline-flex;
+  align-items: center;
+  padding: 4px 10px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.18);
+  font-size: 12px;
+  font-weight: 800;
+  letter-spacing: 0.04em;
+}
+
+.ytobs-close,
+.ytobs-button,
+.ytobs-copy,
+.ytobs-retry {
+  border: 0;
+  border-radius: 999px;
+  padding: 12px 16px;
+  cursor: pointer;
+  font-weight: 700;
+  font-size: 15px;
+}
+
+.ytobs-close {
+  background: rgba(255, 255, 255, 0.14);
+  color: white;
+  min-width: 46px;
+}
+
+.ytobs-status,
+.ytobs-error {
+  padding: 14px 20px;
+  font-size: 15px;
+  line-height: 1.45;
+  border-bottom: 1px solid #e2e8f0;
+}
+
+.ytobs-error {
+  color: #991b1b;
+  background: #fef2f2;
+}
+
+.ytobs-body {
+  padding: 20px;
+  overflow: auto;
+  line-height: 1.65;
+  background:
+    radial-gradient(circle at top right, rgba(59, 130, 246, 0.08), transparent 28%),
+    linear-gradient(180deg, #f8fafc, #eef4ff);
+  display: grid;
+  gap: 18px;
+}
+
+.ytobs-tabs {
+  display: inline-flex;
+  gap: 8px;
+  padding: 6px;
+  background: rgba(255, 255, 255, 0.78);
+  border: 1px solid rgba(148, 163, 184, 0.2);
+  border-radius: 999px;
+  width: fit-content;
+  box-shadow: 0 10px 24px rgba(15, 23, 42, 0.05);
+}
+
+.ytobs-tab {
+  border: 0;
+  background: transparent;
+  color: #334155;
+  padding: 10px 16px;
+  border-radius: 999px;
+  font-size: 14px;
+  font-weight: 800;
+  cursor: pointer;
+}
+
+.ytobs-tab[data-active="true"] {
+  background: #0f172a;
+  color: white;
+}
+
+.ytobs-tab-panel {
+  display: none;
+  background: rgba(255, 255, 255, 0.92);
+  border: 1px solid rgba(148, 163, 184, 0.2);
+  border-radius: 18px;
+  padding: 18px;
+  box-shadow: 0 12px 28px rgba(15, 23, 42, 0.06);
+}
+
+.ytobs-tab-panel[data-active="true"] {
+  display: block;
+}
+
+.ytobs-summary,
+.ytobs-transcript {
+  font-size: 16px;
+  line-height: 1.7;
+}
+
+.ytobs-summary h1,
+.ytobs-summary h2,
+.ytobs-summary h3 {
+  margin: 0 0 12px;
+  line-height: 1.25;
+}
+
+.ytobs-summary h1 {
+  font-size: 22px;
+}
+
+.ytobs-summary h2 {
+  font-size: 19px;
+  margin-top: 18px;
+}
+
+.ytobs-summary h3 {
+  font-size: 17px;
+  margin-top: 16px;
+}
+
+.ytobs-summary p,
+.ytobs-summary ul,
+.ytobs-summary ol {
+  margin: 0 0 14px;
+}
+
+.ytobs-summary ul,
+.ytobs-summary ol {
+  padding-left: 24px;
+}
+
+.ytobs-summary li {
+  margin-bottom: 8px;
+}
+
+.ytobs-summary strong {
+  font-weight: 800;
+}
+
+.ytobs-transcript-tools {
+  margin-bottom: 14px;
+}
+
+.ytobs-search {
+  width: 100%;
+  box-sizing: border-box;
+  border: 1px solid #cbd5e1;
+  border-radius: 14px;
+  padding: 12px 14px;
+  font: inherit;
+  font-size: 15px;
+  background: #f8fafc;
+}
+
+.ytobs-footer {
+  display: flex;
+  gap: 10px;
+  padding: 16px 20px 20px;
+  border-top: 1px solid #e2e8f0;
+  background: rgba(255, 255, 255, 0.96);
+}
+
+.ytobs-copy,
+.ytobs-retry,
+.ytobs-button,
+.ytobs-open-backend {
+  background: #dbe7ff;
+  color: #0f172a;
+}
+
+.ytobs-button-secondary {
+  margin-left: 10px;
+  background: #e2e8f0;
+}
+
+.ytobs-button:disabled {
+  cursor: progress;
+  opacity: 0.72;
+}
+
+.ytobs-link {
+  color: #1d4ed8;
+  cursor: pointer;
+  text-decoration: underline;
+  background: transparent;
+  border: 0;
+  padding: 0;
+  font: inherit;
+}
+
+.ytobs-manual-textarea {
+  width: 100%;
+  min-height: 320px;
+  resize: vertical;
+  box-sizing: border-box;
+  border-radius: 16px;
+  border: 1px solid #cbd5e1;
+  padding: 14px 16px;
+  font: inherit;
+  font-size: 15px;
+  line-height: 1.55;
+  margin-top: 14px;
+  margin-bottom: 12px;
+  background: #f8fafc;
+}
+
+.ytobs-log[hidden] {
+  display: none;
+}
+
+.ytobs-question {
+  margin-top: 22px;
+  padding-top: 18px;
+  border-top: 1px solid #e2e8f0;
+}
+
+.ytobs-question-label {
+  display: block;
+  font-weight: 800;
+  margin-bottom: 4px;
+}
+
+.ytobs-question-hint {
+  color: #475569;
+  font-size: 14px;
+  margin-bottom: 10px;
+}
+
+.ytobs-question-input {
+  width: 100%;
+  min-height: 86px;
+  resize: vertical;
+  box-sizing: border-box;
+  border-radius: 16px;
+  border: 1px solid #cbd5e1;
+  padding: 12px 14px;
+  font: inherit;
+  font-size: 15px;
+  line-height: 1.5;
+  margin-bottom: 12px;
+  background: #f8fafc;
+}
+
+.ytobs-answer {
+  margin-top: 16px;
+}
+
+.ytobs-transcript-list {
+  display: grid;
+  gap: 10px;
+  max-height: 340px;
+  overflow: auto;
+  padding-right: 4px;
+  margin-bottom: 14px;
+}
+
+.ytobs-transcript-row {
+  display: grid;
+  grid-template-columns: 78px 1fr;
+  gap: 12px;
+  align-items: start;
+  padding: 12px 0;
+  border-bottom: 1px solid #e2e8f0;
+}
+
+.ytobs-transcript-row:last-child {
+  border-bottom: 0;
+  padding-bottom: 0;
+}
+
+.ytobs-transcript-time {
+  font-size: 13px;
+  font-weight: 800;
+  color: #1d4ed8;
+  letter-spacing: 0.02em;
+}
+
+.ytobs-transcript-text {
+  font-size: 15px;
+  line-height: 1.6;
+  color: #0f172a;
+}
+
+.ytobs-empty {
+  color: #475569;
+  font-size: 16px;
+}
+
+.ytobs-log {
+  margin: 14px 0 0;
+  padding: 14px 16px;
+  border-radius: 16px;
+  border: 1px solid #cbd5e1;
+  background: #0f172a;
+  color: #dbeafe;
+  font-size: 13px;
+  line-height: 1.55;
+  white-space: pre-wrap;
+  word-break: break-word;
+  max-height: 260px;
+  overflow: auto;
+}
+
+.ytobs-summary-button {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  margin-left: 8px;
+  padding: 10px 16px;
+  border-radius: 999px;
+  background: #111827;
+  color: white;
+  border: none;
+  cursor: pointer;
+  font-weight: 700;
+  font-size: 14px;
+}
+
+.ytobs-summary-button[data-state="loading"] {
+  background: #475569;
+}
+
+.ytobs-summary-button[data-state="done"] {
+  background: #166534;
+}
+
+.ytobs-summary-button[data-state="error"] {
+  background: #991b1b;
+}
+
+.ytobs-summary-button-floating {
+  position: fixed;
+  right: 18px;
+  bottom: 18px;
+  z-index: 2147483646;
+  margin-left: 0;
+  box-shadow: 0 18px 40px rgba(15, 23, 42, 0.28);
+}
+
+@media (max-width: 900px) {
+  .ytobs-panel {
+    top: 12px;
+    right: 12px;
+    left: 12px;
+    width: auto;
+    max-height: calc(100vh - 24px);
+  }
+
+  .ytobs-summary-button-floating {
+    right: 12px;
+    bottom: 12px;
+  }
+}

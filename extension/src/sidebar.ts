@@ -1,0 +1,552 @@
+import type { TranscriptSegment } from "./types";
+import { APP_VERSION } from "./version";
+
+type ManualSubmitHandler = (segments: TranscriptSegment[]) => void;
+type RetryHandler = () => void;
+type TranscriptTestHandler = () => void;
+type QuestionSubmitHandler = (question: string, segments: TranscriptSegment[]) => void;
+type SidebarTab = "transcript" | "summary";
+
+const PANEL_VERSION = `v${APP_VERSION}`;
+const TIMESTAMP_PATTERN =
+  /(?:\b|\[|\()((?:\d{1,2}:)?\d{1,2}:\d{2})(?:\b|\]|\))/g;
+const BOLD_PATTERN = /\*\*(.+?)\*\*/g;
+
+function parseTimestampToSeconds(timeText: string): number | null {
+  const parts = timeText.split(":").map((part) => Number(part));
+  if (parts.some((part) => Number.isNaN(part))) {
+    return null;
+  }
+  if (parts.length === 2) {
+    return parts[0] * 60 + parts[1];
+  }
+  if (parts.length === 3) {
+    return parts[0] * 3600 + parts[1] * 60 + parts[2];
+  }
+  return null;
+}
+
+function createTimestampLink(token: string): HTMLButtonElement {
+  const button = document.createElement("button");
+  button.type = "button";
+  button.className = "ytobs-link";
+  button.textContent = token;
+  button.addEventListener("click", () => {
+    const seconds = parseTimestampToSeconds(token.replace(/[^\d:]/g, ""));
+    const video = document.querySelector("video") as HTMLVideoElement | null;
+    if (video && seconds !== null) {
+      video.currentTime = seconds;
+      void video.play();
+    }
+  });
+  return button;
+}
+
+function appendTimestampAwareText(container: HTMLElement, text: string): void {
+  let lastIndex = 0;
+  for (const match of text.matchAll(TIMESTAMP_PATTERN)) {
+    const raw = match[0];
+    const value = match[1];
+    const matchIndex = match.index ?? 0;
+    if (matchIndex > lastIndex) {
+      container.append(document.createTextNode(text.slice(lastIndex, matchIndex)));
+    }
+    container.append(createTimestampLink(value));
+    lastIndex = matchIndex + raw.length;
+  }
+  if (lastIndex < text.length) {
+    container.append(document.createTextNode(text.slice(lastIndex)));
+  }
+}
+
+function appendRichText(container: HTMLElement, text: string): void {
+  let lastIndex = 0;
+  for (const match of text.matchAll(BOLD_PATTERN)) {
+    const matchIndex = match.index ?? 0;
+    if (matchIndex > lastIndex) {
+      appendTimestampAwareText(container, text.slice(lastIndex, matchIndex));
+    }
+    const strong = document.createElement("strong");
+    appendTimestampAwareText(strong, match[1]);
+    container.append(strong);
+    lastIndex = matchIndex + match[0].length;
+  }
+  if (lastIndex < text.length) {
+    appendTimestampAwareText(container, text.slice(lastIndex));
+  }
+}
+
+function renderMarkdown(markdown: string): DocumentFragment {
+  const fragment = document.createDocumentFragment();
+  const lines = markdown.replace(/\r/g, "").split("\n");
+  let currentList: HTMLUListElement | HTMLOListElement | null = null;
+
+  const flushList = () => {
+    currentList = null;
+  };
+
+  for (const rawLine of lines) {
+    const line = rawLine.trimEnd();
+    if (!line.trim()) {
+      flushList();
+      continue;
+    }
+
+    const headingMatch = line.match(/^(#{1,3})\s+(.*)$/);
+    if (headingMatch) {
+      flushList();
+      const level = Math.min(3, headingMatch[1].length);
+      const heading = document.createElement(`h${level}`);
+      appendRichText(heading, headingMatch[2]);
+      fragment.append(heading);
+      continue;
+    }
+
+    const bulletMatch = line.match(/^[-*]\s+(.*)$/);
+    if (bulletMatch) {
+      if (!(currentList instanceof HTMLUListElement)) {
+        currentList = document.createElement("ul");
+        fragment.append(currentList);
+      }
+      const item = document.createElement("li");
+      appendRichText(item, bulletMatch[1]);
+      currentList.append(item);
+      continue;
+    }
+
+    const orderedMatch = line.match(/^\d+\.\s+(.*)$/);
+    if (orderedMatch) {
+      if (!(currentList instanceof HTMLOListElement)) {
+        currentList = document.createElement("ol");
+        fragment.append(currentList);
+      }
+      const item = document.createElement("li");
+      appendRichText(item, orderedMatch[1]);
+      currentList.append(item);
+      continue;
+    }
+
+    flushList();
+    const paragraph = document.createElement("p");
+    appendRichText(paragraph, line);
+    fragment.append(paragraph);
+  }
+
+  return fragment;
+}
+
+function transcriptToText(segments: TranscriptSegment[]): string {
+  return segments
+    .map((segment) => (segment.timeText ? `[${segment.timeText}] ${segment.text}` : segment.text))
+    .join("\n");
+}
+
+function textToTranscript(value: string): TranscriptSegment[] {
+  return value
+    .split("\n")
+    .map((line) => line.trim())
+    .filter(Boolean)
+    .map((line) => {
+      const match = line.match(/^\[(?<time>[0-9:]+)\]\s*(?<text>.+)$/);
+      if (!match?.groups) {
+        return { startSeconds: null, timeText: null, text: line };
+      }
+      return {
+        startSeconds: parseTimestampToSeconds(match.groups.time),
+        timeText: match.groups.time,
+        text: match.groups.text.trim(),
+      };
+    });
+}
+
+class SidebarController {
+  private panel: HTMLDivElement;
+  private status: HTMLDivElement;
+  private tabButtons: Record<SidebarTab, HTMLButtonElement>;
+  private tabPanels: Record<SidebarTab, HTMLDivElement>;
+  private summaryContent: HTMLDivElement;
+  private transcriptTextarea: HTMLTextAreaElement;
+  private transcriptSubmitButton: HTMLButtonElement;
+  private transcriptTestButton: HTMLButtonElement;
+  private debugButton: HTMLButtonElement;
+  private transcriptLog: HTMLPreElement;
+  private questionInput: HTMLTextAreaElement;
+  private questionButton: HTMLButtonElement;
+  private questionAnswer: HTMLDivElement;
+  private footer: HTMLDivElement;
+  private copyButton: HTMLButtonElement;
+  private retryButton: HTMLButtonElement;
+  private manualSubmitHandler: ManualSubmitHandler | null = null;
+  private retryHandler: RetryHandler | null = null;
+  private transcriptTestHandler: TranscriptTestHandler | null = null;
+  private questionSubmitHandler: QuestionSubmitHandler | null = null;
+  private currentMarkdown = "";
+  private currentTranscript: TranscriptSegment[] = [];
+  private activeTab: SidebarTab = "summary";
+  private debugOpen = false;
+
+  constructor() {
+    this.panel = document.createElement("div");
+    this.panel.className = "ytobs-panel";
+    this.panel.dataset.open = "false";
+
+    const header = document.createElement("div");
+    header.className = "ytobs-header";
+
+    const titleGroup = document.createElement("div");
+    titleGroup.className = "ytobs-title-group";
+
+    const eyebrow = document.createElement("div");
+    eyebrow.className = "ytobs-eyebrow";
+    eyebrow.textContent = "YouTube Summary";
+
+    const titleRow = document.createElement("div");
+    titleRow.className = "ytobs-title-row";
+
+    const title = document.createElement("div");
+    title.className = "ytobs-title";
+    title.textContent = "Transcript summary";
+
+    const version = document.createElement("span");
+    version.className = "ytobs-version";
+    version.textContent = PANEL_VERSION;
+
+    titleRow.append(title, version);
+    titleGroup.append(eyebrow, titleRow);
+
+    const closeButton = document.createElement("button");
+    closeButton.type = "button";
+    closeButton.className = "ytobs-close";
+    closeButton.textContent = "×";
+    closeButton.addEventListener("click", () => this.closeSidebar());
+
+    header.append(titleGroup, closeButton);
+
+    this.status = document.createElement("div");
+    this.status.className = "ytobs-status";
+    this.status.textContent = "Ready.";
+
+    const body = document.createElement("div");
+    body.className = "ytobs-body";
+
+    const tabs = document.createElement("div");
+    tabs.className = "ytobs-tabs";
+
+    const transcriptButton = document.createElement("button");
+    transcriptButton.type = "button";
+    transcriptButton.className = "ytobs-tab";
+    transcriptButton.textContent = "Transcript";
+    transcriptButton.addEventListener("click", () => this.setActiveTab("transcript"));
+
+    const summaryButton = document.createElement("button");
+    summaryButton.type = "button";
+    summaryButton.className = "ytobs-tab";
+    summaryButton.textContent = "Result";
+    summaryButton.addEventListener("click", () => this.setActiveTab("summary"));
+
+    tabs.append(transcriptButton, summaryButton);
+
+    const transcriptPanel = document.createElement("div");
+    transcriptPanel.className = "ytobs-tab-panel";
+
+    this.transcriptTextarea = document.createElement("textarea");
+    this.transcriptTextarea.className = "ytobs-manual-textarea";
+    this.transcriptTextarea.placeholder =
+      "The transcript will appear here. You can also paste or edit it before using it for a summary.";
+
+    this.transcriptSubmitButton = document.createElement("button");
+    this.transcriptSubmitButton.type = "button";
+    this.transcriptSubmitButton.className = "ytobs-button";
+    this.transcriptSubmitButton.textContent = "Use transcript";
+    this.transcriptSubmitButton.addEventListener("click", () => {
+      const segments = textToTranscript(this.transcriptTextarea.value);
+      if (!segments.length) {
+        this.renderError("Paste at least one transcript line before summarizing.");
+        this.setActiveTab("transcript");
+        return;
+      }
+      this.manualSubmitHandler?.(segments);
+    });
+
+    this.transcriptTestButton = document.createElement("button");
+    this.transcriptTestButton.type = "button";
+    this.transcriptTestButton.className = "ytobs-button ytobs-button-secondary";
+    this.transcriptTestButton.textContent = "Test transcript";
+    this.transcriptTestButton.addEventListener("click", () => {
+      this.transcriptTestHandler?.();
+    });
+
+    this.debugButton = document.createElement("button");
+    this.debugButton.type = "button";
+    this.debugButton.className = "ytobs-button ytobs-button-secondary";
+    this.debugButton.textContent = "Debug";
+    this.debugButton.addEventListener("click", () => {
+      this.setDebugOpen(!this.debugOpen);
+    });
+
+    this.transcriptLog = document.createElement("pre");
+    this.transcriptLog.className = "ytobs-log";
+    this.transcriptLog.hidden = true;
+    this.transcriptLog.textContent =
+      "Frontend transcript log will appear here.\nUse 'Test transcript' to run frontend-only extraction.";
+
+    transcriptPanel.append(
+      this.transcriptTextarea,
+      this.transcriptSubmitButton,
+      this.transcriptTestButton,
+      this.debugButton,
+      this.transcriptLog
+    );
+
+    const summaryPanel = document.createElement("div");
+    summaryPanel.className = "ytobs-tab-panel";
+
+    this.summaryContent = document.createElement("div");
+    this.summaryContent.className = "ytobs-summary";
+    this.summaryContent.textContent = "Transcript extraction results will appear here.";
+
+    const questionBox = document.createElement("div");
+    questionBox.className = "ytobs-question";
+
+    const questionLabel = document.createElement("label");
+    questionLabel.className = "ytobs-question-label";
+    questionLabel.textContent = "Ask about this transcript";
+
+    const questionHint = document.createElement("div");
+    questionHint.className = "ytobs-question-hint";
+    questionHint.textContent = "Answers are constrained to the transcript text only.";
+
+    this.questionInput = document.createElement("textarea");
+    this.questionInput.className = "ytobs-question-input";
+    this.questionInput.placeholder = "Ask a question that can be answered from the transcript...";
+
+    this.questionButton = document.createElement("button");
+    this.questionButton.type = "button";
+    this.questionButton.className = "ytobs-button";
+    this.questionButton.textContent = "Ask";
+    this.questionButton.addEventListener("click", () => {
+      const question = this.questionInput.value.trim();
+      if (!question) {
+        this.renderError("Type a question before asking.");
+        return;
+      }
+
+      const segments = textToTranscript(this.transcriptTextarea.value);
+      if (!segments.length) {
+        this.renderError("Load or paste a transcript before asking a question.");
+        this.setActiveTab("transcript");
+        return;
+      }
+
+      this.currentTranscript = segments;
+      this.questionSubmitHandler?.(question, segments);
+    });
+
+    this.questionAnswer = document.createElement("div");
+    this.questionAnswer.className = "ytobs-answer";
+
+    questionBox.append(
+      questionLabel,
+      questionHint,
+      this.questionInput,
+      this.questionButton,
+      this.questionAnswer
+    );
+
+    summaryPanel.append(this.summaryContent, questionBox);
+
+    body.append(tabs, transcriptPanel, summaryPanel);
+
+    this.footer = document.createElement("div");
+    this.footer.className = "ytobs-footer";
+
+    this.copyButton = document.createElement("button");
+    this.copyButton.type = "button";
+    this.copyButton.className = "ytobs-copy";
+    this.copyButton.textContent = "Copy result";
+    this.copyButton.addEventListener("click", async () => {
+      if (this.currentMarkdown) {
+        await navigator.clipboard.writeText(this.currentMarkdown);
+        this.setSidebarStatus("Result copied to clipboard.");
+      }
+    });
+
+    this.retryButton = document.createElement("button");
+    this.retryButton.type = "button";
+    this.retryButton.className = "ytobs-retry";
+    this.retryButton.textContent = "Retry";
+    this.retryButton.addEventListener("click", () => {
+      this.retryHandler?.();
+    });
+
+    this.footer.append(this.copyButton, this.retryButton);
+    this.panel.append(header, this.status, body, this.footer);
+    document.documentElement.append(this.panel);
+
+    this.tabButtons = {
+      transcript: transcriptButton,
+      summary: summaryButton,
+    };
+    this.tabPanels = {
+      transcript: transcriptPanel,
+      summary: summaryPanel,
+    };
+
+    this.setActiveTab("transcript");
+  }
+
+  setManualSubmitHandler(handler: ManualSubmitHandler): void {
+    this.manualSubmitHandler = handler;
+  }
+
+  setRetryHandler(handler: RetryHandler): void {
+    this.retryHandler = handler;
+  }
+
+  setTranscriptTestHandler(handler: TranscriptTestHandler): void {
+    this.transcriptTestHandler = handler;
+  }
+
+  setQuestionSubmitHandler(handler: QuestionSubmitHandler): void {
+    this.questionSubmitHandler = handler;
+  }
+
+  openSidebar(): void {
+    this.panel.dataset.open = "true";
+  }
+
+  closeSidebar(): void {
+    this.panel.dataset.open = "false";
+  }
+
+  resetForVideo(): void {
+    this.currentMarkdown = "";
+    this.currentTranscript = [];
+    this.transcriptTextarea.value = "";
+    this.questionInput.value = "";
+    this.questionAnswer.replaceChildren();
+    this.summaryContent.textContent = "Transcript extraction results will appear here.";
+    this.transcriptLog.textContent =
+      "Frontend transcript log will appear here.\nUse 'Test transcript' to run frontend-only extraction.";
+    this.questionButton.disabled = false;
+    this.questionButton.textContent = "Ask";
+    this.setSidebarStatus("Ready.");
+    this.setActiveTab("transcript");
+  }
+
+  setSidebarStatus(message: string): void {
+    this.status.className = "ytobs-status";
+    this.status.textContent = message;
+  }
+
+  setTranscriptLog(lines: string[]): void {
+    this.transcriptLog.textContent = lines.join("\n");
+  }
+
+  private setDebugOpen(open: boolean): void {
+    this.debugOpen = open;
+    this.transcriptLog.hidden = !open;
+    this.debugButton.textContent = open ? "Hide debug" : "Debug";
+  }
+
+  setActiveTab(tab: SidebarTab): void {
+    this.activeTab = tab;
+    for (const key of ["transcript", "summary"] as SidebarTab[]) {
+      const selected = key === tab;
+      this.tabButtons[key].dataset.active = String(selected);
+      this.tabPanels[key].dataset.active = String(selected);
+    }
+  }
+
+  setTranscript(segments: TranscriptSegment[], mode: "auto" | "manual" = "auto"): void {
+    this.currentTranscript = segments;
+    this.transcriptTextarea.value = transcriptToText(segments);
+    this.setSidebarStatus(
+      mode === "manual"
+        ? "Manual transcript loaded. Review it in the Transcript tab."
+        : "Transcript captured. Review it in the Transcript tab or switch to Result."
+    );
+    this.setActiveTab("transcript");
+  }
+
+  renderSummary(markdown: string): void {
+    this.currentMarkdown = markdown;
+    this.status.className = "ytobs-status";
+    this.status.textContent = "Result ready.";
+    this.summaryContent.replaceChildren(renderMarkdown(markdown));
+    this.questionAnswer.replaceChildren();
+    this.setActiveTab("summary");
+  }
+
+  renderNotice(markdown: string): void {
+    this.currentMarkdown = markdown;
+    this.summaryContent.replaceChildren(renderMarkdown(markdown));
+  }
+
+  renderQuestionLoading(question: string): void {
+    this.questionButton.disabled = true;
+    this.questionButton.textContent = "Asking...";
+    this.questionAnswer.replaceChildren();
+    const loading = document.createElement("div");
+    loading.className = "ytobs-empty";
+    loading.textContent = `Answering from transcript text only: ${question}`;
+    this.questionAnswer.append(loading);
+    this.setSidebarStatus("Answering from transcript text...");
+    this.setActiveTab("summary");
+  }
+
+  renderQuestionAnswer(markdown: string): void {
+    this.questionButton.disabled = false;
+    this.questionButton.textContent = "Ask";
+    this.currentMarkdown = markdown;
+    this.questionAnswer.replaceChildren(renderMarkdown(markdown));
+    this.setSidebarStatus("Answer ready.");
+    this.setActiveTab("summary");
+  }
+
+  renderError(message: string, details?: string): void {
+    this.status.className = "ytobs-error";
+    this.status.textContent = details ? `${message} ${details}` : message;
+    this.questionButton.disabled = false;
+    this.questionButton.textContent = "Ask";
+  }
+
+  renderManualTranscriptFallback(): void {
+    this.currentTranscript = [];
+    this.transcriptTextarea.value = "";
+    this.status.className = "ytobs-error";
+    this.status.textContent =
+      "Could not find the transcript automatically. If it is visible on the page, switch tabs or paste/edit it below and continue.";
+    this.setActiveTab("transcript");
+    this.transcriptTextarea.focus();
+  }
+
+  renderLoadingState(): void {
+    this.currentMarkdown = "";
+    this.currentTranscript = [];
+    this.summaryContent.replaceChildren();
+    this.questionAnswer.replaceChildren();
+    const loading = document.createElement("div");
+    loading.className = "ytobs-empty";
+    loading.textContent = "Summary will appear here after the transcript is captured.";
+    this.summaryContent.append(loading);
+    this.transcriptTextarea.value = "";
+    this.setActiveTab("transcript");
+  }
+
+  renderTranscriptTestingState(): void {
+    this.currentTranscript = [];
+    this.transcriptTextarea.value = "";
+    this.currentMarkdown = "";
+    this.summaryContent.replaceChildren();
+    this.setSidebarStatus("Running frontend-only transcript test...");
+    this.setActiveTab("transcript");
+    this.setTranscriptLog([
+      "[start] Frontend-only transcript test started.",
+      "[info] No summary request will be sent during this test.",
+    ]);
+  }
+}
+
+export const sidebar = new SidebarController();
+export { parseTimestampToSeconds };

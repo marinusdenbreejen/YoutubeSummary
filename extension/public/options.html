@@ -1,0 +1,109 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>YouTube Summarizer Options</title>
+    <style>
+      :root {
+        color-scheme: light;
+        font-family: "Segoe UI", sans-serif;
+      }
+      body {
+        margin: 0;
+        background: #f6f7fb;
+        color: #111827;
+      }
+      main {
+        max-width: 720px;
+        margin: 32px auto;
+        background: white;
+        padding: 24px;
+        border-radius: 16px;
+        box-shadow: 0 16px 48px rgba(15, 23, 42, 0.08);
+      }
+      h1 {
+        margin-top: 0;
+      }
+      label {
+        display: block;
+        font-weight: 600;
+        margin-bottom: 6px;
+      }
+      input, select {
+        width: 100%;
+        box-sizing: border-box;
+        padding: 10px 12px;
+        border-radius: 10px;
+        border: 1px solid #cbd5e1;
+        margin-bottom: 16px;
+      }
+      .row {
+        display: flex;
+        gap: 12px;
+        align-items: center;
+        margin-bottom: 16px;
+      }
+      .row input[type="checkbox"] {
+        width: auto;
+        margin: 0;
+      }
+      button {
+        border: 0;
+        border-radius: 999px;
+        padding: 10px 16px;
+        font-weight: 700;
+        cursor: pointer;
+        background: #0f172a;
+        color: white;
+      }
+      #status {
+        margin-top: 16px;
+        min-height: 20px;
+      }
+    </style>
+  </head>
+  <body>
+    <main>
+      <h1>YouTube Summarizer</h1>
+      <p>
+        This build captures YouTube transcripts in the browser, summarizes them, and answers
+        transcript-grounded questions with your OpenAI API key. The key is stored in Chrome local
+        extension storage and sent only to the OpenAI API when you request a summary or answer.
+      </p>
+
+      <label for="openaiApiKey">OpenAI API key</label>
+      <input id="openaiApiKey" type="password" autocomplete="off" placeholder="sk-..." />
+
+      <label for="openaiModel">OpenAI model</label>
+      <input id="openaiModel" type="text" placeholder="gpt-5-mini" />
+
+      <label for="summaryStyle">Summary and answer detail</label>
+      <select id="summaryStyle">
+        <option value="standard">Standard</option>
+        <option value="detailed">Detailed</option>
+        <option value="concise">Concise</option>
+      </select>
+
+      <label for="language">Language</label>
+      <input id="language" type="text" />
+
+      <div class="row">
+        <input id="includeTimestamps" type="checkbox" />
+        <label for="includeTimestamps">Include timestamps</label>
+      </div>
+
+      <div class="row">
+        <input id="cacheEnabled" type="checkbox" />
+        <label for="cacheEnabled">Enable local cache</label>
+      </div>
+
+      <div class="row">
+        <button id="saveSettings" type="button">Save</button>
+      </div>
+
+      <div id="status"></div>
+    </main>
+    <script src="./options.js"></script>
+  </body>
+  </html>

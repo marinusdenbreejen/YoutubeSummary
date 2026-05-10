@@ -1,0 +1,10 @@
+.env
+backend/.env
+backend/.venv/
+backend/__pycache__/
+backend/.pytest_cache/
+extension/node_modules/
+extension/dist/
+extension/.vite/
+*.pyc
+tmp_*
