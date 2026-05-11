@@ -12,6 +12,24 @@ import type {
   VideoMetadata,
 } from "./types";
 
+type OpenAIResponseData = {
+  id?: string;
+  error?: { message?: string };
+  usage?: {
+    input_tokens?: number;
+    output_tokens?: number;
+    total_tokens?: number;
+  };
+};
+
+type TranscriptContext = {
+  previousResponseId: string;
+  updatedAt: number;
+};
+
+const transcriptContexts = new Map<string, TranscriptContext>();
+const MAX_TRANSCRIPT_CONTEXTS = 20;
+
 function timeoutSignal(timeoutMs: number): AbortSignal {
   const controller = new AbortController();
   setTimeout(() => controller.abort(), timeoutMs);
@@ -44,6 +62,48 @@ function transcriptToPromptText(transcript: TranscriptSegment[], includeTimestam
       return `${prefix}${segment.text}`;
     })
     .join("\n");
+}
+
+function stableHash(value: string): string {
+  let hash = 2166136261;
+  for (let index = 0; index < value.length; index += 1) {
+    hash ^= value.charCodeAt(index);
+    hash = Math.imul(hash, 16777619);
+  }
+  return (hash >>> 0).toString(36);
+}
+
+function transcriptContextKey(request: Pick<QuestionRequest, "video" | "transcript" | "options">): string {
+  const transcriptHash = stableHash(transcriptToPromptText(request.transcript, true));
+  return [
+    request.video.videoId,
+    transcriptHash,
+    request.options.style,
+    request.options.language,
+    request.options.includeTimestamps ? "timestamps" : "plain",
+  ].join(":");
+}
+
+function rememberTranscriptContext(key: string, responseId?: string): void {
+  if (!responseId) {
+    return;
+  }
+
+  transcriptContexts.set(key, {
+    previousResponseId: responseId,
+    updatedAt: Date.now(),
+  });
+
+  if (transcriptContexts.size <= MAX_TRANSCRIPT_CONTEXTS) {
+    return;
+  }
+
+  const oldest = [...transcriptContexts.entries()].sort(
+    (left, right) => left[1].updatedAt - right[1].updatedAt
+  )[0]?.[0];
+  if (oldest) {
+    transcriptContexts.delete(oldest);
+  }
 }
 
 function summaryStyleInstruction(style: SummaryOptions["style"]): string {
@@ -91,6 +151,10 @@ function buildQuestionInput(request: QuestionRequest): string {
   ].join("\n");
 }
 
+function buildQuestionFollowUpInput(question: string): string {
+  return ["Question:", question].join("\n");
+}
+
 function extractOutputText(data: unknown): string {
   const response = data as {
     output_text?: unknown;
@@ -114,6 +178,7 @@ function extractOutputText(data: unknown): string {
 }
 
 async function readJsonResponse(response: Response): Promise<{
+  id?: string;
   error?: { message?: string };
   usage?: {
     input_tokens?: number;
@@ -127,14 +192,7 @@ async function readJsonResponse(response: Response): Promise<{
   }
 
   try {
-    return JSON.parse(text) as {
-      error?: { message?: string };
-      usage?: {
-        input_tokens?: number;
-        output_tokens?: number;
-        total_tokens?: number;
-      };
-    };
+    return JSON.parse(text) as OpenAIResponseData;
   } catch {
     return {
       error: {
@@ -158,7 +216,8 @@ async function summarizeWithOpenAI(request: SummaryRequest): Promise<SummaryResp
     },
     body: JSON.stringify({
       model: settings.openaiModel || defaultSettings.openaiModel,
-      store: false,
+      store: true,
+      prompt_cache_key: `summary:${request.video.videoId}`,
       instructions: [
         "You summarize YouTube transcripts for a user.",
         "Use the transcript as the source of truth. Do not invent facts.",
@@ -184,6 +243,8 @@ async function summarizeWithOpenAI(request: SummaryRequest): Promise<SummaryResp
     throw new Error("OpenAI returned an empty summary.");
   }
 
+  rememberTranscriptContext(transcriptContextKey(request), data.id);
+
   return {
     videoId: request.video.videoId,
     summaryMarkdown,
@@ -204,28 +265,44 @@ async function answerQuestionWithOpenAI(request: QuestionRequest): Promise<Quest
     throw new Error("Add your OpenAI API key in the extension options before asking questions.");
   }
 
-  const response = await fetch("https://api.openai.com/v1/responses", {
-    method: "POST",
-    headers: {
-      "Content-Type": "application/json",
-      Authorization: `Bearer ${settings.openaiApiKey}`,
-    },
-    body: JSON.stringify({
-      model: settings.openaiModel || defaultSettings.openaiModel,
-      store: false,
-      instructions: [
-        "Answer the user's question using only the provided transcript text.",
-        "Do not use outside knowledge, video metadata, guesses, or assumptions.",
-        "If the transcript does not contain enough information, say: The transcript does not say.",
-        answerDetailInstruction(request.options.style),
-        `Write the answer in ${request.options.language || "English"}.`,
-      ].join(" "),
-      input: buildQuestionInput(request),
-    }),
-    signal: timeoutSignal(300000),
+  const contextKey = transcriptContextKey(request);
+  const existingContext = transcriptContexts.get(contextKey);
+  const model = settings.openaiModel || defaultSettings.openaiModel;
+
+  const makeRequestBody = (previousResponseId?: string): Record<string, unknown> => ({
+    model,
+    store: true,
+    prompt_cache_key: `qa:${request.video.videoId}`,
+    ...(previousResponseId ? { previous_response_id: previousResponseId } : {}),
+    instructions: [
+      "Answer the user's question using only the transcript text already provided in this conversation.",
+      "Do not use outside knowledge, video metadata, guesses, or assumptions.",
+      "If the transcript does not contain enough information, say: The transcript does not say.",
+      answerDetailInstruction(request.options.style),
+      `Write the answer in ${request.options.language || "English"}.`,
+    ].join(" "),
+    input: previousResponseId ? buildQuestionFollowUpInput(request.question) : buildQuestionInput(request),
   });
 
-  const data = await readJsonResponse(response);
+  const sendQuestionRequest = async (previousResponseId?: string): Promise<Response> =>
+    fetch("https://api.openai.com/v1/responses", {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Authorization: `Bearer ${settings.openaiApiKey}`,
+      },
+      body: JSON.stringify(makeRequestBody(previousResponseId)),
+      signal: timeoutSignal(300000),
+    });
+
+  let response = await sendQuestionRequest(existingContext?.previousResponseId);
+  let data = await readJsonResponse(response);
+
+  if (!response.ok && existingContext) {
+    transcriptContexts.delete(contextKey);
+    response = await sendQuestionRequest();
+    data = await readJsonResponse(response);
+  }
 
   if (!response.ok) {
     throw new Error(data.error?.message || "OpenAI question answering failed.");
@@ -236,10 +313,12 @@ async function answerQuestionWithOpenAI(request: QuestionRequest): Promise<Quest
     throw new Error("OpenAI returned an empty answer.");
   }
 
+  rememberTranscriptContext(contextKey, data.id);
+
   return {
     videoId: request.video.videoId,
     answerMarkdown,
-    model: settings.openaiModel || defaultSettings.openaiModel,
+    model,
     usage: data.usage
       ? {
           inputTokens: data.usage.input_tokens,

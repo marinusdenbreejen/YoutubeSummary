@@ -185,48 +185,63 @@
 }
 
 .ytobs-summary,
-.ytobs-transcript {
+.ytobs-transcript,
+.ytobs-question,
+.ytobs-answer {
   font-size: 16px;
   line-height: 1.7;
 }
 
 .ytobs-summary h1,
 .ytobs-summary h2,
-.ytobs-summary h3 {
+.ytobs-summary h3,
+.ytobs-answer h1,
+.ytobs-answer h2,
+.ytobs-answer h3 {
   margin: 0 0 12px;
   line-height: 1.25;
 }
 
-.ytobs-summary h1 {
+.ytobs-summary h1,
+.ytobs-answer h1 {
   font-size: 22px;
 }
 
-.ytobs-summary h2 {
+.ytobs-summary h2,
+.ytobs-answer h2 {
   font-size: 19px;
   margin-top: 18px;
 }
 
-.ytobs-summary h3 {
+.ytobs-summary h3,
+.ytobs-answer h3 {
   font-size: 17px;
   margin-top: 16px;
 }
 
 .ytobs-summary p,
 .ytobs-summary ul,
-.ytobs-summary ol {
+.ytobs-summary ol,
+.ytobs-answer p,
+.ytobs-answer ul,
+.ytobs-answer ol {
   margin: 0 0 14px;
 }
 
 .ytobs-summary ul,
-.ytobs-summary ol {
+.ytobs-summary ol,
+.ytobs-answer ul,
+.ytobs-answer ol {
   padding-left: 24px;
 }
 
-.ytobs-summary li {
+.ytobs-summary li,
+.ytobs-answer li {
   margin-bottom: 8px;
 }
 
-.ytobs-summary strong {
+.ytobs-summary strong,
+.ytobs-answer strong {
   font-weight: 800;
 }
 
@@ -329,6 +344,21 @@
     transform 120ms ease;
 }
 
+.ytobs-panel-copy-icon-only {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 38px;
+  height: 38px;
+  padding: 0;
+}
+
+.ytobs-copy-icon {
+  width: 19px;
+  height: 19px;
+  fill: currentColor;
+}
+
 .ytobs-tab-panel:hover .ytobs-panel-copy,
 .ytobs-tab-panel:focus-within .ytobs-panel-copy {
   opacity: 1;
@@ -354,7 +384,7 @@
 
 .ytobs-question-hint {
   color: #475569;
-  font-size: 14px;
+  font-size: 15px;
   margin-bottom: 10px;
 }
 
@@ -367,7 +397,7 @@
   border: 1px solid #cbd5e1;
   padding: 12px 14px;
   font: inherit;
-  font-size: 15px;
+  font-size: 16px;
   line-height: 1.5;
   margin-bottom: 12px;
   background: #f8fafc;
@@ -480,6 +510,16 @@
   right: 0;
 }
 
+.ytobs-resize-handle-bottom {
+  left: 24px;
+  right: 24px;
+  top: auto;
+  bottom: 0;
+  width: auto;
+  height: 10px;
+  cursor: ns-resize;
+}
+
 .ytobs-resize-handle::after {
   content: "";
   position: absolute;
@@ -492,6 +532,14 @@
   transform: translateY(-50%);
   opacity: 0;
   transition: opacity 120ms ease;
+}
+
+.ytobs-resize-handle-bottom::after {
+  top: 3px;
+  left: 50%;
+  width: 44px;
+  height: 3px;
+  transform: translateX(-50%);
 }
 
 .ytobs-panel:hover .ytobs-resize-handle::after {

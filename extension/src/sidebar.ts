@@ -6,6 +6,7 @@ type RetryHandler = () => void;
 type TranscriptTestHandler = () => void;
 type QuestionSubmitHandler = (question: string, segments: TranscriptSegment[]) => void;
 type SidebarTab = "transcript" | "summary";
+type ResizeSide = "left" | "right" | "bottom";
 
 const PANEL_VERSION = `v${APP_VERSION}`;
 const TIMESTAMP_PATTERN =
@@ -247,8 +248,10 @@ class SidebarController {
     const transcriptPanel = document.createElement("div");
     transcriptPanel.className = "ytobs-tab-panel";
 
-    const transcriptCopyButton = this.createPanelCopyButton("Copy transcript", () =>
-      this.copyTranscript()
+    const transcriptCopyButton = this.createPanelCopyButton(
+      "Copy transcript",
+      () => this.copyTranscript(),
+      true
     );
 
     this.transcriptTextarea = document.createElement("textarea");
@@ -270,8 +273,9 @@ class SidebarController {
     const summaryPanel = document.createElement("div");
     summaryPanel.className = "ytobs-tab-panel";
 
-    const summaryCopyButton = this.createPanelCopyButton("Copy summary", () =>
-      this.copySummary()
+    const summaryCopyButton = this.createPanelCopyButton(
+      "Copy summary",
+      () => this.copySummary()
     );
 
     this.summaryContent = document.createElement("div");
@@ -343,7 +347,11 @@ class SidebarController {
 
     this.footer.append(this.retryButton);
     this.panel.append(header, this.status, body, this.footer);
-    this.panel.append(this.createResizeHandle("left"), this.createResizeHandle("right"));
+    this.panel.append(
+      this.createResizeHandle("left"),
+      this.createResizeHandle("right"),
+      this.createResizeHandle("bottom")
+    );
     document.documentElement.append(this.panel);
 
     this.tabButtons = {
@@ -358,11 +366,37 @@ class SidebarController {
     this.setActiveTab("transcript");
   }
 
-  private createPanelCopyButton(label: string, handler: () => Promise<void>): HTMLButtonElement {
+  private createCopyIcon(): SVGSVGElement {
+    const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+    svg.setAttribute("viewBox", "0 0 24 24");
+    svg.setAttribute("aria-hidden", "true");
+    svg.classList.add("ytobs-copy-icon");
+
+    const back = document.createElementNS("http://www.w3.org/2000/svg", "path");
+    back.setAttribute("d", "M8 7a3 3 0 0 1 3-3h6a3 3 0 0 1 3 3v6a3 3 0 0 1-3 3h-1v-2h1a1 1 0 0 0 1-1V7a1 1 0 0 0-1-1h-6a1 1 0 0 0-1 1v1H8V7Z");
+
+    const front = document.createElementNS("http://www.w3.org/2000/svg", "path");
+    front.setAttribute("d", "M5 8h7a3 3 0 0 1 3 3v7a3 3 0 0 1-3 3H5a3 3 0 0 1-3-3v-7a3 3 0 0 1 3-3Zm0 2a1 1 0 0 0-1 1v7a1 1 0 0 0 1 1h7a1 1 0 0 0 1-1v-7a1 1 0 0 0-1-1H5Z");
+
+    svg.append(back, front);
+    return svg;
+  }
+
+  private createPanelCopyButton(
+    label: string,
+    handler: () => Promise<void>,
+    iconOnly = false
+  ): HTMLButtonElement {
     const button = document.createElement("button");
     button.type = "button";
-    button.className = "ytobs-panel-copy";
-    button.textContent = label;
+    button.className = iconOnly ? "ytobs-panel-copy ytobs-panel-copy-icon-only" : "ytobs-panel-copy";
+    button.title = label;
+    button.setAttribute("aria-label", label);
+    if (iconOnly) {
+      button.append(this.createCopyIcon());
+    } else {
+      button.textContent = label;
+    }
     button.addEventListener("click", () => {
       void handler();
     });
@@ -391,7 +425,7 @@ class SidebarController {
     this.setSidebarStatus("Summary copied to clipboard.");
   }
 
-  private createResizeHandle(side: "left" | "right"): HTMLDivElement {
+  private createResizeHandle(side: ResizeSide): HTMLDivElement {
     const handle = document.createElement("div");
     handle.className = `ytobs-resize-handle ytobs-resize-handle-${side}`;
     handle.addEventListener("pointerdown", (event) => this.startPanelResize(event, side));
@@ -473,22 +507,30 @@ class SidebarController {
     this.panel.addEventListener("pointercancel", finish);
   }
 
-  private startPanelResize(event: PointerEvent, side: "left" | "right"): void {
+  private startPanelResize(event: PointerEvent, side: ResizeSide): void {
     if (event.button !== 0) {
       return;
     }
 
     const startRect = this.ensurePositionedPanel();
     const startX = event.clientX;
+    const startY = event.clientY;
     this.panel.setPointerCapture(event.pointerId);
     this.panel.dataset.resizing = side;
     event.preventDefault();
 
     const onPointerMove = (moveEvent: PointerEvent) => {
       const deltaX = moveEvent.clientX - startX;
+      const deltaY = moveEvent.clientY - startY;
       const left = side === "left" ? startRect.left + deltaX : startRect.left;
-      const width = side === "left" ? startRect.width - deltaX : startRect.width + deltaX;
-      const frame = this.keepPanelInsideViewport(left, startRect.top, width, startRect.height);
+      const width =
+        side === "left"
+          ? startRect.width - deltaX
+          : side === "right"
+            ? startRect.width + deltaX
+            : startRect.width;
+      const height = side === "bottom" ? startRect.height + deltaY : startRect.height;
+      const frame = this.keepPanelInsideViewport(left, startRect.top, width, height);
       this.applyPanelFrame(frame);
     };
 
