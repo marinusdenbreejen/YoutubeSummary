@@ -31,6 +31,7 @@ let injectionInFlight = false;
 let activeOperationId = 0;
 let lastNavigationAt = Date.now();
 let injectionBurstTimerIds: number[] = [];
+let historyHooksInstalled = false;
 
 type SummarizeOptions = {
   forceTranscriptRefresh?: boolean;
@@ -112,7 +113,7 @@ export async function waitForYouTubeActionsContainer(timeoutMs = 5000): Promise<
       }
     });
 
-    observer.observe(document.body, { childList: true, subtree: true });
+    observer.observe(document.body ?? document.documentElement, { childList: true, subtree: true });
   });
 }
 
@@ -130,9 +131,9 @@ function createSummarizeButton(): HTMLButtonElement {
 
 function scheduleButtonInjectionBurst(): void {
   injectionBurstTimerIds.forEach((timerId) => window.clearTimeout(timerId));
-  injectionBurstTimerIds = [0, 150, 400, 900, 1600, 3000, 6000].map((delay) =>
+  injectionBurstTimerIds = [0, 100, 250, 500, 900, 1600, 3000, 6000, 10000, 15000].map((delay) =>
     window.setTimeout(() => {
-      void injectSummarizeButtonSafely();
+      syncWithNavigation();
     }, delay)
   );
 }
@@ -484,13 +485,13 @@ export async function injectSummarizeButton(): Promise<void> {
 
   injectionInFlight = true;
   try {
-    let container: Element;
-    try {
-      container = await waitForYouTubeActionsContainer();
-    } catch (error) {
-      const message =
-        error instanceof Error ? error.message : "Timed out waiting for YouTube actions container.";
-      await mountFallbackButton(message);
+    if (!summarizeButton?.isConnected) {
+      await mountFallbackButton("Watch page detected before YouTube action bar was ready.");
+      currentVideoId = videoId;
+    }
+
+    const container = findActionsContainer();
+    if (!container) {
       currentVideoId = videoId;
       return;
     }
@@ -538,7 +539,8 @@ function syncWithNavigation(): void {
   const nextUrl = location.href;
   const nextVideoId = getCurrentVideoId();
   const container = findActionsContainer();
-  const buttonMissing = !container?.querySelector(".ytobs-summary-button");
+  const nativeButtonMissing = container ? !container.querySelector(".ytobs-summary-button") : false;
+  const buttonMissing = !summarizeButton?.isConnected;
 
   if (nextUrl !== lastUrl) {
     lastUrl = nextUrl;
@@ -546,7 +548,20 @@ function syncWithNavigation(): void {
     return;
   }
 
-  if (nextVideoId && (nextVideoId !== currentVideoId || buttonMissing)) {
+  if (!nextVideoId && summarizeButton?.isConnected) {
+    summarizeButton.remove();
+    summarizeButton = null;
+    currentVideoId = null;
+    return;
+  }
+
+  if (
+    nextVideoId &&
+    (nextVideoId !== currentVideoId ||
+      buttonMissing ||
+      nativeButtonMissing ||
+      (container && summarizeButton?.isConnected && !container.contains(summarizeButton)))
+  ) {
     if (buttonMissing) {
       summarizeButton = null;
     }
@@ -564,11 +579,12 @@ async function injectSummarizeButtonSafely(): Promise<void> {
 }
 
 export function observeYouTubeNavigation(): void {
+  installHistoryNavigationHooks();
   const mutationObserver = new MutationObserver(() => {
     syncWithNavigation();
   });
 
-  mutationObserver.observe(document.body, {
+  mutationObserver.observe(document.body ?? document.documentElement, {
     childList: true,
     subtree: true,
   });
@@ -587,6 +603,40 @@ export function observeYouTubeNavigation(): void {
   window.setInterval(() => {
     syncWithNavigation();
   }, 800);
+}
+
+function installHistoryNavigationHooks(): void {
+  if (historyHooksInstalled) {
+    return;
+  }
+
+  historyHooksInstalled = true;
+  const notifyNavigation = () => {
+    window.setTimeout(() => {
+      lastNavigationAt = Date.now();
+      syncWithNavigation();
+      scheduleButtonInjectionBurst();
+    }, 0);
+  };
+
+  const originalPushState = history.pushState;
+  const originalReplaceState = history.replaceState;
+
+  history.pushState = function patchedPushState(...args: Parameters<History["pushState"]>) {
+    const result = originalPushState.apply(this, args);
+    notifyNavigation();
+    return result;
+  };
+
+  history.replaceState = function patchedReplaceState(...args: Parameters<History["replaceState"]>) {
+    const result = originalReplaceState.apply(this, args);
+    notifyNavigation();
+    return result;
+  };
+
+  window.addEventListener("popstate", notifyNavigation);
+  window.addEventListener("pageshow", notifyNavigation);
+  document.addEventListener("readystatechange", notifyNavigation);
 }
 
 sidebar.setManualSubmitHandler((segments) => {
