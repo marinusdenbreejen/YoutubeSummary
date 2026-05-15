@@ -43,6 +43,11 @@ const transcriptPanelSelectors = [
 const CAPTION_TRACKS_KEY = '"captionTracks":';
 const TIMESTAMP_LINE_PATTERN = /^(?:\d{1,2}:)?\d{1,2}:\d{2}$/;
 const TIMESTAMP_PREFIX_PATTERN = /^((?:\d{1,2}:)?\d{1,2}:\d{2})\s+(.+)$/;
+const SPOKEN_TIME_PREFIX_PATTERNS = [
+  /^\s*\d+\s*(?:second|seconds|sec|secs|seconde|secondes|seconden|segundo|segundos)\b\s*/i,
+  /^\s*\d+\s*(?:minute|minutes|min|mins|minuut|minuten|minuto|minutos)\b(?:\s*(?:and|en|y)\s*\d+\s*(?:second|seconds|sec|secs|seconde|secondes|seconden|segundo|segundos)\b)?\s*/i,
+  /^\s*\d+\s*(?:hour|hours|hr|hrs|uur|uren|hora|horas)\b(?:\s*(?:and|en|y)\s*\d+\s*(?:minute|minutes|min|mins|minuut|minuten|minuto|minutos)\b)?(?:\s*(?:and|en|y)\s*\d+\s*(?:second|seconds|sec|secs|seconde|secondes|seconden|segundo|segundos)\b)?\s*/i,
+];
 const TRANSCRIPT_CONTENT_SELECTOR = [
   "ytd-transcript-segment-renderer",
   "ytd-transcript-segment-list-renderer",
@@ -213,6 +218,35 @@ export function normalizeTranscriptSegment(raw: string): TranscriptSegment | nul
   };
 }
 
+function stripSpokenTimestampPrefix(text: string, hasTimestamp: boolean): string {
+  if (!hasTimestamp) {
+    return text;
+  }
+
+  for (const pattern of SPOKEN_TIME_PREFIX_PATTERNS) {
+    if (!pattern.test(text)) {
+      continue;
+    }
+    const stripped = text.replace(pattern, "").trim();
+    if (stripped.length >= 2) {
+      return stripped;
+    }
+  }
+
+  return text;
+}
+
+function sanitizeSegmentText(segment: TranscriptSegment): TranscriptSegment {
+  const text = stripSpokenTimestampPrefix(
+    segment.text.replace(/\s+/g, " ").trim(),
+    Boolean(segment.timeText || typeof segment.startSeconds === "number")
+  );
+  return {
+    ...segment,
+    text,
+  };
+}
+
 function dedupeSegments(segments: TranscriptSegment[]): TranscriptSegment[] {
   return segments.filter((segment, index) => {
     if (!segment.text.trim()) {
@@ -292,7 +326,8 @@ function finalizeExtractedSegments(
   if (!wasChronological && !sameSegmentOrder(segments, ordered)) {
     logs.push(`[${sourceLabel}] Reordered transcript segments chronologically by timestamp.`);
   }
-  return ordered;
+  const sanitized = ordered.map(sanitizeSegmentText).filter((segment) => segment.text.length > 1);
+  return dedupeSegments(sanitized);
 }
 
 function isElementVisible(element: Element): boolean {
@@ -529,14 +564,16 @@ export function findVisibleTranscriptSegments(): TranscriptSegment[] {
         )
       : normalized.text;
 
-    if (!cleanedText || cleanedText.length < 2) {
+    const sanitizedText = stripSpokenTimestampPrefix(cleanedText, Boolean(timeText));
+
+    if (!sanitizedText || sanitizedText.length < 2) {
       continue;
     }
 
     segments.push({
       startSeconds: timeText ? parseTimestampToSeconds(timeText) : null,
       timeText,
-      text: cleanedText,
+      text: sanitizedText,
     });
   }
 

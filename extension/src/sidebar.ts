@@ -1,8 +1,7 @@
-import type { TranscriptSegment } from "./types";
+import type { TranscriptChapter, TranscriptSegment } from "./types";
 import { APP_VERSION } from "./version";
 
 type ManualSubmitHandler = (segments: TranscriptSegment[]) => void;
-type RetryHandler = () => void;
 type TranscriptTestHandler = () => void;
 type QuestionSubmitHandler = (question: string, segments: TranscriptSegment[]) => void;
 type SidebarTab = "transcript" | "summary";
@@ -27,6 +26,17 @@ function parseTimestampToSeconds(timeText: string): number | null {
     return parts[0] * 3600 + parts[1] * 60 + parts[2];
   }
   return null;
+}
+
+function formatSecondsAsTimestamp(totalSeconds: number): string {
+  const rounded = Math.max(0, Math.floor(totalSeconds));
+  const hours = Math.floor(rounded / 3600);
+  const minutes = Math.floor((rounded % 3600) / 60);
+  const seconds = rounded % 60;
+  if (hours > 0) {
+    return `${hours}:${String(minutes).padStart(2, "0")}:${String(seconds).padStart(2, "0")}`;
+  }
+  return `${minutes}:${String(seconds).padStart(2, "0")}`;
 }
 
 function createTimestampLink(token: string): HTMLButtonElement {
@@ -165,22 +175,23 @@ function textToTranscript(value: string): TranscriptSegment[] {
 class SidebarController {
   private panel: HTMLDivElement;
   private status: HTMLDivElement;
+  private errorDetailsModal: HTMLDivElement;
+  private errorDetailsContent: HTMLPreElement;
   private tabButtons: Record<SidebarTab, HTMLButtonElement>;
   private tabPanels: Record<SidebarTab, HTMLDivElement>;
   private summaryContent: HTMLDivElement;
+  private transcriptView: HTMLDivElement;
   private transcriptTextarea: HTMLTextAreaElement;
   private transcriptLog: HTMLPreElement;
   private questionInput: HTMLTextAreaElement;
   private questionButton: HTMLButtonElement;
   private questionAnswer: HTMLDivElement;
-  private footer: HTMLDivElement;
-  private retryButton: HTMLButtonElement;
   private manualSubmitHandler: ManualSubmitHandler | null = null;
-  private retryHandler: RetryHandler | null = null;
   private transcriptTestHandler: TranscriptTestHandler | null = null;
   private questionSubmitHandler: QuestionSubmitHandler | null = null;
   private currentMarkdown = "";
   private currentTranscript: TranscriptSegment[] = [];
+  private currentChapters: TranscriptChapter[] = [];
   private activeTab: SidebarTab = "summary";
 
   constructor() {
@@ -225,6 +236,39 @@ class SidebarController {
     this.status.className = "ytobs-status";
     this.status.textContent = "Ready.";
 
+    this.errorDetailsModal = document.createElement("div");
+    this.errorDetailsModal.className = "ytobs-error-modal";
+    this.errorDetailsModal.dataset.open = "false";
+
+    const errorDetailsDialog = document.createElement("div");
+    errorDetailsDialog.className = "ytobs-error-modal-dialog";
+
+    const errorDetailsTitle = document.createElement("h3");
+    errorDetailsTitle.className = "ytobs-error-modal-title";
+    errorDetailsTitle.textContent = "Error details";
+
+    this.errorDetailsContent = document.createElement("pre");
+    this.errorDetailsContent.className = "ytobs-error-modal-content";
+    this.errorDetailsContent.textContent = "No details available.";
+
+    const errorDetailsActions = document.createElement("div");
+    errorDetailsActions.className = "ytobs-error-modal-actions";
+
+    const closeErrorDetailsButton = document.createElement("button");
+    closeErrorDetailsButton.type = "button";
+    closeErrorDetailsButton.className = "ytobs-button";
+    closeErrorDetailsButton.textContent = "Close";
+    closeErrorDetailsButton.addEventListener("click", () => this.closeErrorDetails());
+
+    errorDetailsActions.append(closeErrorDetailsButton);
+    errorDetailsDialog.append(errorDetailsTitle, this.errorDetailsContent, errorDetailsActions);
+    this.errorDetailsModal.append(errorDetailsDialog);
+    this.errorDetailsModal.addEventListener("click", (event) => {
+      if (event.target === this.errorDetailsModal) {
+        this.closeErrorDetails();
+      }
+    });
+
     const body = document.createElement("div");
     body.className = "ytobs-body";
 
@@ -254,10 +298,26 @@ class SidebarController {
       true
     );
 
+    this.transcriptView = document.createElement("div");
+    this.transcriptView.className = "ytobs-transcript-view";
+    this.transcriptView.textContent = "Transcript will appear here.";
+
     this.transcriptTextarea = document.createElement("textarea");
     this.transcriptTextarea.className = "ytobs-manual-textarea";
     this.transcriptTextarea.placeholder =
       "The transcript will appear here. You can also paste or edit it before using it for a summary.";
+    this.transcriptTextarea.addEventListener("input", () => {
+      const editedSegments = textToTranscript(this.transcriptTextarea.value);
+      this.currentTranscript = editedSegments;
+      this.renderTranscriptView(editedSegments, this.currentChapters);
+    });
+
+    const transcriptEditorDetails = document.createElement("details");
+    transcriptEditorDetails.className = "ytobs-transcript-editor";
+
+    const transcriptEditorSummary = document.createElement("summary");
+    transcriptEditorSummary.textContent = "Edit transcript text";
+    transcriptEditorDetails.append(transcriptEditorSummary, this.transcriptTextarea);
 
     this.transcriptLog = document.createElement("pre");
     this.transcriptLog.className = "ytobs-log";
@@ -266,7 +326,8 @@ class SidebarController {
 
     transcriptPanel.append(
       transcriptCopyButton,
-      this.transcriptTextarea,
+      this.transcriptView,
+      transcriptEditorDetails,
       this.transcriptLog
     );
 
@@ -333,20 +394,8 @@ class SidebarController {
     summaryPanel.append(summaryCopyButton, this.summaryContent, questionBox);
 
     body.append(tabs, transcriptPanel, summaryPanel);
-
-    this.footer = document.createElement("div");
-    this.footer.className = "ytobs-footer";
-
-    this.retryButton = document.createElement("button");
-    this.retryButton.type = "button";
-    this.retryButton.className = "ytobs-retry";
-    this.retryButton.textContent = "Retry";
-    this.retryButton.addEventListener("click", () => {
-      this.retryHandler?.();
-    });
-
-    this.footer.append(this.retryButton);
-    this.panel.append(header, this.status, body, this.footer);
+    this.panel.append(header, this.status, body);
+    this.panel.append(this.errorDetailsModal);
     this.panel.append(
       this.createResizeHandle("left"),
       this.createResizeHandle("right"),
@@ -546,12 +595,110 @@ class SidebarController {
     this.panel.addEventListener("pointercancel", finish);
   }
 
-  setManualSubmitHandler(handler: ManualSubmitHandler): void {
-    this.manualSubmitHandler = handler;
+  private segmentTimestamp(segment: TranscriptSegment): number | null {
+    if (typeof segment.startSeconds === "number" && Number.isFinite(segment.startSeconds)) {
+      return segment.startSeconds;
+    }
+    return segment.timeText ? parseTimestampToSeconds(segment.timeText) : null;
   }
 
-  setRetryHandler(handler: RetryHandler): void {
-    this.retryHandler = handler;
+  private createTranscriptRow(segment: TranscriptSegment): HTMLDivElement {
+    const row = document.createElement("div");
+    row.className = "ytobs-transcript-row";
+
+    const timeCell = document.createElement("div");
+    timeCell.className = "ytobs-transcript-time";
+    const timestamp = segment.timeText || (this.segmentTimestamp(segment) !== null
+      ? formatSecondsAsTimestamp(this.segmentTimestamp(segment) ?? 0)
+      : null);
+    if (timestamp) {
+      timeCell.append(createTimestampLink(timestamp));
+    }
+
+    const textCell = document.createElement("div");
+    textCell.className = "ytobs-transcript-text";
+    appendRichText(textCell, segment.text);
+
+    row.append(timeCell, textCell);
+    return row;
+  }
+
+  private renderTranscriptView(segments: TranscriptSegment[], chapters: TranscriptChapter[]): void {
+    this.transcriptView.replaceChildren();
+    if (!segments.length) {
+      this.transcriptView.textContent = "Transcript will appear here.";
+      return;
+    }
+
+    const list = document.createElement("div");
+    list.className = "ytobs-transcript-list";
+
+    const sortedChapters = [...chapters]
+      .filter((chapter) => Number.isFinite(chapter.startSeconds))
+      .sort((left, right) => left.startSeconds - right.startSeconds);
+
+    if (!sortedChapters.length) {
+      segments.forEach((segment) => list.append(this.createTranscriptRow(segment)));
+      this.transcriptView.append(list);
+      return;
+    }
+
+    for (let index = 0; index < sortedChapters.length; index += 1) {
+      const chapter = sortedChapters[index];
+      const nextChapter = sortedChapters[index + 1];
+      const sectionSegments = segments.filter((segment) => {
+        const timestamp = this.segmentTimestamp(segment);
+        if (timestamp === null) {
+          return false;
+        }
+        if (timestamp < chapter.startSeconds) {
+          return false;
+        }
+        return !nextChapter || timestamp < nextChapter.startSeconds;
+      });
+
+      if (!sectionSegments.length) {
+        continue;
+      }
+
+      const section = document.createElement("details");
+      section.className = "ytobs-transcript-chapter";
+      section.open = index === 0;
+
+      const summary = document.createElement("summary");
+      summary.className = "ytobs-transcript-chapter-summary";
+
+      const chapterTime = document.createElement("span");
+      chapterTime.className = "ytobs-transcript-chapter-time";
+      chapterTime.append(createTimestampLink(chapter.timeText || formatSecondsAsTimestamp(chapter.startSeconds)));
+
+      const chapterTitle = document.createElement("span");
+      chapterTitle.className = "ytobs-transcript-chapter-title";
+      chapterTitle.textContent = chapter.title;
+
+      const chapterMeta = document.createElement("span");
+      chapterMeta.className = "ytobs-transcript-chapter-meta";
+      chapterMeta.textContent = `${sectionSegments.length} lines`;
+
+      summary.append(chapterTime, chapterTitle, chapterMeta);
+      section.append(summary);
+
+      const sectionList = document.createElement("div");
+      sectionList.className = "ytobs-transcript-chapter-list";
+      sectionSegments.forEach((segment) => sectionList.append(this.createTranscriptRow(segment)));
+      section.append(sectionList);
+      list.append(section);
+    }
+
+    if (!list.childElementCount) {
+      segments.forEach((segment) => list.append(this.createTranscriptRow(segment)));
+    }
+
+    this.transcriptView.append(list);
+  }
+
+  setManualSubmitHandler(handler: ManualSubmitHandler): void {
+    this.manualSubmitHandler = handler;
   }
 
   setTranscriptTestHandler(handler: TranscriptTestHandler): void {
@@ -573,7 +720,9 @@ class SidebarController {
   resetForVideo(): void {
     this.currentMarkdown = "";
     this.currentTranscript = [];
+    this.currentChapters = [];
     this.transcriptTextarea.value = "";
+    this.renderTranscriptView([], []);
     this.questionInput.value = "";
     this.questionAnswer.replaceChildren();
     this.summaryContent.textContent = "Transcript extraction results will appear here.";
@@ -585,9 +734,10 @@ class SidebarController {
   }
 
   setSidebarStatus(message: string, loading = false): void {
+    this.closeErrorDetails();
     this.status.className = "ytobs-status";
     this.status.dataset.loading = String(loading);
-    this.status.textContent = message;
+    this.status.replaceChildren(document.createTextNode(message));
   }
 
   setTranscriptLog(lines: string[]): void {
@@ -603,9 +753,15 @@ class SidebarController {
     }
   }
 
-  setTranscript(segments: TranscriptSegment[], mode: "auto" | "manual" = "auto"): void {
+  setTranscript(
+    segments: TranscriptSegment[],
+    mode: "auto" | "manual" = "auto",
+    chapters: TranscriptChapter[] = []
+  ): void {
     this.currentTranscript = segments;
+    this.currentChapters = chapters;
     this.transcriptTextarea.value = transcriptToText(segments);
+    this.renderTranscriptView(segments, chapters);
     this.setSidebarStatus(
       mode === "manual"
         ? "Manual transcript loaded. Review it in the Transcript tab."
@@ -677,16 +833,43 @@ class SidebarController {
   }
 
   renderError(message: string, details?: string): void {
+    this.closeErrorDetails();
     this.status.className = "ytobs-error";
     this.status.dataset.loading = "false";
-    this.status.textContent = details ? `${message} ${details}` : message;
+    this.status.replaceChildren();
+
+    const messageText = document.createElement("span");
+    messageText.className = "ytobs-error-text";
+    messageText.textContent = message;
+    this.status.append(messageText);
+
+    if (details?.trim()) {
+      const detailsButton = document.createElement("button");
+      detailsButton.type = "button";
+      detailsButton.className = "ytobs-error-details-button";
+      detailsButton.textContent = "View details";
+      detailsButton.addEventListener("click", () => this.openErrorDetails(details));
+      this.status.append(detailsButton);
+    }
+
     this.questionButton.disabled = false;
     this.questionButton.textContent = "Ask";
   }
 
+  private openErrorDetails(details: string): void {
+    this.errorDetailsContent.textContent = details;
+    this.errorDetailsModal.dataset.open = "true";
+  }
+
+  private closeErrorDetails(): void {
+    this.errorDetailsModal.dataset.open = "false";
+  }
+
   renderManualTranscriptFallback(): void {
     this.currentTranscript = [];
+    this.currentChapters = [];
     this.transcriptTextarea.value = "";
+    this.renderTranscriptView([], []);
     this.status.className = "ytobs-error";
     this.status.dataset.loading = "false";
     this.status.textContent =
@@ -698,6 +881,7 @@ class SidebarController {
   renderLoadingState(): void {
     this.currentMarkdown = "";
     this.currentTranscript = [];
+    this.currentChapters = [];
     this.summaryContent.replaceChildren();
     this.questionAnswer.replaceChildren();
     const loading = document.createElement("div");
@@ -705,12 +889,15 @@ class SidebarController {
     loading.textContent = "Summary will appear here after the transcript is captured.";
     this.summaryContent.append(loading);
     this.transcriptTextarea.value = "";
+    this.renderTranscriptView([], []);
     this.setActiveTab("transcript");
   }
 
   renderTranscriptTestingState(): void {
     this.currentTranscript = [];
+    this.currentChapters = [];
     this.transcriptTextarea.value = "";
+    this.renderTranscriptView([], []);
     this.currentMarkdown = "";
     this.summaryContent.replaceChildren();
     this.setSidebarStatus("Running frontend-only transcript test...");

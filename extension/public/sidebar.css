@@ -123,6 +123,76 @@
   background: #fef2f2;
 }
 
+.ytobs-error-text {
+  flex: 1 1 auto;
+}
+
+.ytobs-error-details-button {
+  border: 1px solid #fca5a5;
+  border-radius: 999px;
+  padding: 6px 10px;
+  background: #ffffff;
+  color: #991b1b;
+  font-size: 12px;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.ytobs-error-details-button:hover,
+.ytobs-error-details-button:focus-visible {
+  background: #fee2e2;
+}
+
+.ytobs-error-modal {
+  position: absolute;
+  inset: 0;
+  display: none;
+  align-items: center;
+  justify-content: center;
+  padding: 20px;
+  background: rgba(15, 23, 42, 0.45);
+  z-index: 8;
+}
+
+.ytobs-error-modal[data-open="true"] {
+  display: flex;
+}
+
+.ytobs-error-modal-dialog {
+  width: min(680px, 100%);
+  max-height: min(560px, calc(100% - 24px));
+  display: flex;
+  flex-direction: column;
+  border-radius: 16px;
+  border: 1px solid #fecaca;
+  background: #fff5f5;
+  box-shadow: 0 20px 56px rgba(15, 23, 42, 0.35);
+}
+
+.ytobs-error-modal-title {
+  margin: 0;
+  padding: 16px 18px 12px;
+  font-size: 18px;
+  color: #7f1d1d;
+}
+
+.ytobs-error-modal-content {
+  margin: 0;
+  padding: 0 18px 16px;
+  overflow: auto;
+  white-space: pre-wrap;
+  word-break: break-word;
+  font-size: 13px;
+  line-height: 1.5;
+  color: #7f1d1d;
+}
+
+.ytobs-error-modal-actions {
+  display: flex;
+  justify-content: flex-end;
+  padding: 0 18px 18px;
+}
+
 .ytobs-body {
   flex: 1 1 auto;
   min-height: 0;
@@ -407,13 +477,56 @@
   margin-top: 16px;
 }
 
+.ytobs-transcript-view {
+  margin-bottom: 12px;
+}
+
 .ytobs-transcript-list {
   display: grid;
   gap: 10px;
-  max-height: 340px;
+  max-height: 420px;
   overflow: auto;
   padding-right: 4px;
   margin-bottom: 14px;
+}
+
+.ytobs-transcript-chapter {
+  border: 1px solid #dbeafe;
+  border-radius: 14px;
+  background: #f8fbff;
+}
+
+.ytobs-transcript-chapter + .ytobs-transcript-chapter {
+  margin-top: 8px;
+}
+
+.ytobs-transcript-chapter-summary {
+  display: grid;
+  grid-template-columns: auto 1fr auto;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 12px;
+  cursor: pointer;
+  list-style: none;
+}
+
+.ytobs-transcript-chapter-summary::-webkit-details-marker {
+  display: none;
+}
+
+.ytobs-transcript-chapter-title {
+  font-size: 14px;
+  font-weight: 700;
+  color: #0f172a;
+}
+
+.ytobs-transcript-chapter-meta {
+  font-size: 12px;
+  color: #334155;
+}
+
+.ytobs-transcript-chapter-list {
+  padding: 0 12px 8px;
 }
 
 .ytobs-transcript-row {
@@ -441,6 +554,27 @@
   font-size: 15px;
   line-height: 1.6;
   color: #0f172a;
+}
+
+.ytobs-transcript-editor {
+  border: 1px solid #cbd5e1;
+  border-radius: 14px;
+  margin-bottom: 12px;
+  background: #ffffff;
+}
+
+.ytobs-transcript-editor > summary {
+  cursor: pointer;
+  font-size: 13px;
+  font-weight: 700;
+  color: #334155;
+  padding: 10px 12px;
+}
+
+.ytobs-transcript-editor .ytobs-manual-textarea {
+  min-height: 180px;
+  margin: 0 12px 12px;
+  width: calc(100% - 24px);
 }
 
 .ytobs-empty {

@@ -4,6 +4,12 @@ export type TranscriptSegment = {
   text: string;
 };
 
+export type TranscriptChapter = {
+  title: string;
+  startSeconds: number;
+  timeText: string;
+};
+
 export type VideoMetadata = {
   videoId: string;
   title: string;
@@ -18,9 +24,14 @@ export type SummaryOptions = {
   includeTimestamps: boolean;
 };
 
+export type LLMEndpointType = "openai" | "azure";
+
 export type StoredSettings = {
   openaiApiKey: string;
   openaiModel: string;
+  llmEndpointType: LLMEndpointType;
+  llmEndpointUrl: string;
+  azureDeploymentName?: string;
   summaryStyle: SummaryOptions["style"];
   language: string;
   includeTimestamps: boolean;

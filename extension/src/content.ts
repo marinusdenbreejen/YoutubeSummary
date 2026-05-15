@@ -13,6 +13,7 @@ import type {
   SummaryOptions,
   SummaryRequest,
   SummaryResponse,
+  TranscriptChapter,
   TranscriptSegment,
   VideoMetadata,
 } from "./types";
@@ -174,6 +175,64 @@ function formatAnswerForDisplay(question: string, answer: QuestionResponse): str
   return [`# Question`, "", question, "", "# Answer", "", answer.answerMarkdown, usage].join("\n");
 }
 
+function buildLlmErrorDetails(
+  mode: "summary" | "question",
+  message: string,
+  settings: Awaited<ReturnType<typeof getSettings>>
+): string {
+  const endpoint = settings.llmEndpointUrl || "(empty)";
+  const endpointCandidates = endpoint.match(/https?:\/\/[^\s]+/gi) ?? [];
+  const hasMultipleEndpoints = endpointCandidates.length > 1;
+  const suggestedEndpoint = hasMultipleEndpoints
+    ? endpointCandidates[endpointCandidates.length - 1]
+    : endpoint;
+  const provider = settings.llmEndpointType || "openai";
+  const isNetworkFetchFailure = /Failed to fetch|NetworkError|ERR_|TypeError/i.test(message);
+  const lines = [
+    `Operation: ${mode === "summary" ? "Summarize video" : "Answer question"}`,
+    `Provider: ${provider}`,
+    `Endpoint: ${endpoint}`,
+    `Model: ${settings.openaiModel || "(empty)"}`,
+    `Original error: ${message}`,
+    "",
+    "Checks:",
+    "1. Open extension options and click Save again after editing Endpoint URL.",
+    "2. Verify Endpoint URL is a single URL (not two URLs accidentally concatenated).",
+    "3. Confirm the endpoint is reachable and the API key is valid.",
+  ];
+
+  if (hasMultipleEndpoints) {
+    lines.push(
+      "",
+      "Detected issue: multiple endpoint URLs were found in the saved value.",
+      `Suggested endpoint: ${suggestedEndpoint}`
+    );
+  }
+
+  if (provider === "azure") {
+    lines.push(
+      "4. For Azure AI Foundry OpenAI-compatible endpoints, use a URL like:",
+      "   https://<resource>.services.ai.azure.com/openai/v1/chat/completions",
+      "5. Use the deployment name in Model name (for example gpt-5.4-mini)."
+    );
+  } else {
+    lines.push(
+      "4. For OpenAI, the endpoint is typically:",
+      "   https://api.openai.com/v1/responses"
+    );
+  }
+
+  if (isNetworkFetchFailure) {
+    lines.push(
+      "",
+      "This looks like a network/CORS/blocking failure before any API JSON error was returned.",
+      "If this happens on corporate networks, check firewall/proxy rules for the endpoint host."
+    );
+  }
+
+  return lines.join("\n");
+}
+
 async function requestSummary(
   video: VideoMetadata,
   transcript: TranscriptSegment[],
@@ -190,7 +249,7 @@ async function requestSummary(
   });
 
   if (response.error) {
-    throw new Error(response.error.message || "OpenAI summarization failed.");
+    throw new Error(response.error.message || "LLM summarization failed.");
   }
 
   return response;
@@ -214,7 +273,7 @@ async function requestQuestionAnswer(
   });
 
   if (response.error) {
-    throw new Error(response.error.message || "OpenAI question answering failed.");
+    throw new Error(response.error.message || "LLM question answering failed.");
   }
 
   return response;
@@ -267,6 +326,77 @@ function getVideoMetadata(): VideoMetadata {
   };
 }
 
+function parseClockToSeconds(value: string): number | null {
+  const parts = value.trim().split(":").map(Number);
+  if (parts.some((part) => Number.isNaN(part))) {
+    return null;
+  }
+  if (parts.length === 2) {
+    return parts[0] * 60 + parts[1];
+  }
+  if (parts.length === 3) {
+    return parts[0] * 3600 + parts[1] * 60 + parts[2];
+  }
+  return null;
+}
+
+function extractVideoChapters(): TranscriptChapter[] {
+  const seen = new Set<number>();
+  const chapters: TranscriptChapter[] = [];
+  const chapterItems = Array.from(
+    document.querySelectorAll(
+      "ytd-macro-markers-list-item-renderer, ytd-chapter-renderer, ytd-engagement-panel-section-list-renderer ytd-marker"
+    )
+  );
+
+  for (const item of chapterItems) {
+    const fullText = (item.textContent ?? "").replace(/\s+/g, " ").trim();
+    const timeMatch = fullText.match(/((?:\d{1,2}:)?\d{1,2}:\d{2})/);
+    if (!timeMatch) {
+      continue;
+    }
+
+    const timeText = timeMatch[1];
+    const startSeconds = parseClockToSeconds(timeText);
+    if (startSeconds === null || seen.has(startSeconds)) {
+      continue;
+    }
+
+    const titleCandidate = fullText
+      .replace(timeText, "")
+      .replace(/^[-–:\s]+/, "")
+      .trim();
+    const title = titleCandidate || `Chapter ${chapters.length + 1}`;
+    chapters.push({ title, startSeconds, timeText });
+    seen.add(startSeconds);
+  }
+
+  if (!chapters.length) {
+    const description =
+      document.querySelector("#description-inline-expander")?.textContent ??
+      document.querySelector("#description")?.textContent ??
+      "";
+    for (const line of description.replace(/\r/g, "").split("\n")) {
+      const match = line.trim().match(/^((?:\d{1,2}:)?\d{1,2}:\d{2})\s+(.+)$/);
+      if (!match) {
+        continue;
+      }
+      const startSeconds = parseClockToSeconds(match[1]);
+      if (startSeconds === null || seen.has(startSeconds)) {
+        continue;
+      }
+      chapters.push({
+        timeText: match[1],
+        startSeconds,
+        title: match[2].trim(),
+      });
+      seen.add(startSeconds);
+    }
+  }
+
+  return chapters.sort((left, right) => left.startSeconds - right.startSeconds);
+}
+
 async function summarizeCurrentVideo(transcriptOverride?: TranscriptSegment[]): Promise<void> {
   return summarizeCurrentVideoWithOptions(transcriptOverride);
 }
@@ -310,6 +440,7 @@ async function summarizeCurrentVideoWithOptions(
     language: settings.language,
     includeTimestamps: settings.includeTimestamps,
   };
+  const chapters = extractVideoChapters();
   const optionsHash = hashOptions({ ...options, model: settings.openaiModel });
 
   const transcriptResult = transcriptOverride
@@ -333,7 +464,7 @@ async function summarizeCurrentVideoWithOptions(
     return;
   }
 
-  sidebar.setTranscript(transcript, transcriptOverride ? "manual" : "auto");
+  sidebar.setTranscript(transcript, transcriptOverride ? "manual" : "auto", chapters);
 
   const cachedSummary =
     settings.cacheEnabled && !transcriptOverride && !summarizeOptions.skipSummaryCache
@@ -389,8 +520,12 @@ async function summarizeCurrentVideoWithOptions(
     if (!isActiveVideoOperation(operationId, videoId)) {
       return;
     }
-    const message = error instanceof Error ? error.message : "OpenAI summarization failed.";
-    sidebar.renderError(message);
+    const message = error instanceof Error ? error.message : "LLM summarization failed.";
+    const details = buildLlmErrorDetails("summary", message, settings);
+    const headline = /Failed to fetch|NetworkError|ERR_|TypeError/i.test(message)
+      ? "Could not reach the configured LLM endpoint."
+      : message;
+    sidebar.renderError(headline, details);
     setButtonState("error");
   }
 }
@@ -435,8 +570,12 @@ async function answerTranscriptQuestion(question: string, transcript: Transcript
     if (!isActiveVideoOperation(operationId, videoId)) {
       return;
     }
-    const message = error instanceof Error ? error.message : "OpenAI question answering failed.";
-    sidebar.renderError(message);
+    const message = error instanceof Error ? error.message : "LLM question answering failed.";
+    const details = buildLlmErrorDetails("question", message, settings);
+    const headline = /Failed to fetch|NetworkError|ERR_|TypeError/i.test(message)
+      ? "Could not reach the configured LLM endpoint."
+      : message;
+    sidebar.renderError(headline, details);
   }
 }
 
@@ -473,7 +612,7 @@ async function testTranscriptOnly(): Promise<void> {
     return;
   }
 
-  sidebar.setTranscript(transcriptResult.segments, "auto");
+  sidebar.setTranscript(transcriptResult.segments, "auto", extractVideoChapters());
   sidebar.setSidebarStatus(`Transcript test succeeded via ${transcriptResult.source}. No summary request was sent.`);
 }
 
@@ -641,13 +780,6 @@ function installHistoryNavigationHooks(): void {
 
 sidebar.setManualSubmitHandler((segments) => {
   void summarizeCurrentVideo(segments);
-});
-
-sidebar.setRetryHandler(() => {
-  void summarizeCurrentVideoWithOptions(undefined, {
-    forceTranscriptRefresh: true,
-    skipSummaryCache: true,
-  });
 });
 
 sidebar.setTranscriptTestHandler(() => {

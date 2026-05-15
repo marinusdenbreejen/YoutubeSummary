@@ -4,7 +4,10 @@ const SETTINGS_KEY = "settings";
 
 export const defaultSettings: StoredSettings = {
   openaiApiKey: "",
-  openaiModel: "gpt-5-mini",
+  openaiModel: "gpt-5.4-mini",
+  llmEndpointType: "openai",
+  llmEndpointUrl: "https://api.openai.com/v1/responses",
+  azureDeploymentName: "",
   summaryStyle: "standard",
   language: "English",
   includeTimestamps: true,
@@ -68,6 +71,24 @@ function storageSet(values: Record<string, unknown>): Promise<void> {
   });
 }
 
+export function normalizeEndpointUrl(value: string): string {
+  const trimmed = value.trim().replace(/^['"]+|['"]+$/g, "");
+  if (!trimmed) {
+    return defaultSettings.llmEndpointUrl;
+  }
+
+  const urls = trimmed.match(/https?:\/\/[^\s]+/gi) ?? [];
+  if (urls.length > 1) {
+    // If multiple URLs are accidentally concatenated, keep the last one.
+    return urls[urls.length - 1];
+  }
+  if (urls.length === 1) {
+    return urls[0];
+  }
+
+  return trimmed;
+}
+
 export async function getSettings(): Promise<StoredSettings> {
   const stored = await storageGet<StoredSettings>(SETTINGS_KEY);
   const merged = { ...defaultSettings, ...(stored ?? {}) };
@@ -75,12 +96,13 @@ export async function getSettings(): Promise<StoredSettings> {
   const style = rawStyle === "study_notes" ? "standard" : rawStyle;
   return {
     ...merged,
+    llmEndpointType: merged.llmEndpointType === "azure" ? "azure" : "openai",
+    llmEndpointUrl: normalizeEndpointUrl(merged.llmEndpointUrl || defaultSettings.llmEndpointUrl),
     summaryStyle:
       style === "concise" || style === "standard" || style === "detailed"
         ? style
         : defaultSettings.summaryStyle,
-    openaiModel:
-      merged.openaiModel === "gpt-5.4-mini" ? defaultSettings.openaiModel : merged.openaiModel,
+    openaiModel: merged.openaiModel || defaultSettings.openaiModel,
   };
 }
 

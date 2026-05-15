@@ -19,8 +19,17 @@ type OpenAIResponseData = {
     input_tokens?: number;
     output_tokens?: number;
     total_tokens?: number;
+    prompt_tokens?: number;
+    completion_tokens?: number;
   };
+  choices?: Array<{
+    message?: {
+      content?: string | Array<{ type?: string; text?: string }>;
+    };
+  }>;
 };
+
+type EndpointApiKind = "responses" | "chat_completions";
 
 type TranscriptContext = {
   previousResponseId: string;
@@ -166,8 +175,27 @@ function extractOutputText(data: unknown): string {
     }>;
   };
 
+  const chatResponse = data as {
+    choices?: Array<{
+      message?: {
+        content?: string | Array<{ type?: string; text?: string }>;
+      };
+    }>;
+  };
+
   if (typeof response.output_text === "string" && response.output_text.trim()) {
     return response.output_text;
+  }
+
+  const firstMessageContent = chatResponse.choices?.[0]?.message?.content;
+  if (typeof firstMessageContent === "string" && firstMessageContent.trim()) {
+    return firstMessageContent;
+  }
+  if (Array.isArray(firstMessageContent)) {
+    return firstMessageContent
+      .map((item) => item.text ?? "")
+      .join("")
+      .trim();
   }
 
   return (response.output ?? [])
@@ -194,53 +222,109 @@ async function readJsonResponse(response: Response): Promise<{
   try {
     return JSON.parse(text) as OpenAIResponseData;
   } catch {
+    const preview = text.slice(0, 500).replace(/\s+/g, " ").trim();
     return {
       error: {
-        message: `OpenAI returned a non-JSON response with status ${response.status}.`,
+        message: `LLM API returned a non-JSON response with status ${response.status}.${preview ? ` Response preview: ${preview}` : ""}`,
       },
     };
   }
 }
 
+function buildEndpointConfig(settings: Awaited<ReturnType<typeof getSettings>>) {
+  const headers: Record<string, string> = {
+    "Content-Type": "application/json",
+  };
+
+  let url = settings.llmEndpointUrl || defaultSettings.llmEndpointUrl;
+  const endpointType = settings.llmEndpointType || defaultSettings.llmEndpointType;
+  const apiKind: EndpointApiKind = /\/chat\/completions(?:\?|$)/i.test(url)
+    ? "chat_completions"
+    : "responses";
+
+  if (endpointType === "azure" && settings.azureDeploymentName) {
+    // Azure OpenAI uses api-key header
+    headers["api-key"] = settings.openaiApiKey;
+    // Replace {deployment} placeholder with deployment name or model name.
+    url = url.replace("{deployment}", settings.azureDeploymentName || settings.openaiModel);
+  } else if (endpointType === "azure") {
+    headers["api-key"] = settings.openaiApiKey;
+    url = url.replace("{deployment}", settings.openaiModel);
+  } else {
+    // Standard OpenAI format
+    headers["Authorization"] = `Bearer ${settings.openaiApiKey}`;
+  }
+
+  return { url, headers, apiKind };
+}
+
+function mapUsage(usage?: OpenAIResponseData["usage"]): {
+  inputTokens?: number;
+  outputTokens?: number;
+  totalTokens?: number;
+} | undefined {
+  if (!usage) {
+    return undefined;
+  }
+
+  return {
+    inputTokens: usage.input_tokens ?? usage.prompt_tokens,
+    outputTokens: usage.output_tokens ?? usage.completion_tokens,
+    totalTokens: usage.total_tokens,
+  };
+}
+
 async function summarizeWithOpenAI(request: SummaryRequest): Promise<SummaryResponse> {
   const settings = { ...defaultSettings, ...(await getSettings()) };
   if (!settings.openaiApiKey) {
-    throw new Error("Add your OpenAI API key in the extension options before summarizing.");
+    throw new Error("Add your API key in the extension options before summarizing.");
   }
 
-  const response = await fetch("https://api.openai.com/v1/responses", {
+  const { url, headers, apiKind } = buildEndpointConfig(settings);
+  const instructions = [
+    "You summarize YouTube transcripts for a user.",
+    "Use the transcript as the source of truth. Do not invent facts.",
+    summaryStyleInstruction(request.options.style),
+    `Write the summary in ${request.options.language || "English"}.`,
+    request.options.includeTimestamps
+      ? "Include useful timestamps from the transcript when they support navigation."
+      : "Do not include timestamps unless absolutely necessary.",
+  ].join(" ");
+  const summaryInput = buildSummaryInput(request.video, request.transcript, request.options);
+  const body =
+    apiKind === "chat_completions"
+      ? {
+          model: settings.openaiModel || defaultSettings.openaiModel,
+          store: true,
+          messages: [
+            { role: "system", content: instructions },
+            { role: "user", content: summaryInput },
+          ],
+        }
+      : {
+          model: settings.openaiModel || defaultSettings.openaiModel,
+          store: true,
+          prompt_cache_key: `summary:${request.video.videoId}`,
+          instructions,
+          input: summaryInput,
+        };
+
+  const response = await fetch(url, {
     method: "POST",
-    headers: {
-      "Content-Type": "application/json",
-      Authorization: `Bearer ${settings.openaiApiKey}`,
-    },
-    body: JSON.stringify({
-      model: settings.openaiModel || defaultSettings.openaiModel,
-      store: true,
-      prompt_cache_key: `summary:${request.video.videoId}`,
-      instructions: [
-        "You summarize YouTube transcripts for a user.",
-        "Use the transcript as the source of truth. Do not invent facts.",
-        summaryStyleInstruction(request.options.style),
-        `Write the summary in ${request.options.language || "English"}.`,
-        request.options.includeTimestamps
-          ? "Include useful timestamps from the transcript when they support navigation."
-          : "Do not include timestamps unless absolutely necessary.",
-      ].join(" "),
-      input: buildSummaryInput(request.video, request.transcript, request.options),
-    }),
+    headers,
+    body: JSON.stringify(body),
     signal: timeoutSignal(300000),
   });
 
   const data = await readJsonResponse(response);
 
   if (!response.ok) {
-    throw new Error(data.error?.message || "OpenAI summarization failed.");
+    throw new Error(data.error?.message || "LLM API request failed.");
   }
 
   const summaryMarkdown = extractOutputText(data);
   if (!summaryMarkdown) {
-    throw new Error("OpenAI returned an empty summary.");
+    throw new Error("LLM API returned an empty summary.");
   }
 
   rememberTranscriptContext(transcriptContextKey(request), data.id);
@@ -249,68 +333,78 @@ async function summarizeWithOpenAI(request: SummaryRequest): Promise<SummaryResp
     videoId: request.video.videoId,
     summaryMarkdown,
     model: settings.openaiModel || defaultSettings.openaiModel,
-    usage: data.usage
-      ? {
-          inputTokens: data.usage.input_tokens,
-          outputTokens: data.usage.output_tokens,
-          totalTokens: data.usage.total_tokens,
-        }
-      : undefined,
+    usage: mapUsage(data.usage),
   };
 }
 
 async function answerQuestionWithOpenAI(request: QuestionRequest): Promise<QuestionResponse> {
   const settings = { ...defaultSettings, ...(await getSettings()) };
   if (!settings.openaiApiKey) {
-    throw new Error("Add your OpenAI API key in the extension options before asking questions.");
+    throw new Error("Add your API key in the extension options before asking questions.");
   }
 
   const contextKey = transcriptContextKey(request);
   const existingContext = transcriptContexts.get(contextKey);
   const model = settings.openaiModel || defaultSettings.openaiModel;
+  const { url, headers, apiKind } = buildEndpointConfig(settings);
 
-  const makeRequestBody = (previousResponseId?: string): Record<string, unknown> => ({
-    model,
-    store: true,
-    prompt_cache_key: `qa:${request.video.videoId}`,
-    ...(previousResponseId ? { previous_response_id: previousResponseId } : {}),
-    instructions: [
+  const makeRequestBody = (previousResponseId?: string): Record<string, unknown> => {
+    const instructions = [
       "Answer the user's question using only the transcript text already provided in this conversation.",
       "Do not use outside knowledge, video metadata, guesses, or assumptions.",
       "If the transcript does not contain enough information, say: The transcript does not say.",
       answerDetailInstruction(request.options.style),
       `Write the answer in ${request.options.language || "English"}.`,
-    ].join(" "),
-    input: previousResponseId ? buildQuestionFollowUpInput(request.question) : buildQuestionInput(request),
-  });
+    ].join(" ");
+
+    if (apiKind === "chat_completions") {
+      return {
+        model,
+        store: true,
+        messages: [
+          { role: "system", content: instructions },
+          { role: "user", content: buildQuestionInput(request) },
+        ],
+      };
+    }
+
+    return {
+      model,
+      store: true,
+      prompt_cache_key: `qa:${request.video.videoId}`,
+      ...(previousResponseId ? { previous_response_id: previousResponseId } : {}),
+      instructions,
+      input: previousResponseId ? buildQuestionFollowUpInput(request.question) : buildQuestionInput(request),
+    };
+  };
 
   const sendQuestionRequest = async (previousResponseId?: string): Promise<Response> =>
-    fetch("https://api.openai.com/v1/responses", {
+    fetch(url, {
       method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        Authorization: `Bearer ${settings.openaiApiKey}`,
-      },
+      headers,
       body: JSON.stringify(makeRequestBody(previousResponseId)),
       signal: timeoutSignal(300000),
     });
 
-  let response = await sendQuestionRequest(existingContext?.previousResponseId);
+  const canUsePreviousContext = apiKind === "responses";
+  let response = await sendQuestionRequest(
+    canUsePreviousContext ? existingContext?.previousResponseId : undefined
+  );
   let data = await readJsonResponse(response);
 
-  if (!response.ok && existingContext) {
+  if (!response.ok && existingContext && canUsePreviousContext) {
     transcriptContexts.delete(contextKey);
     response = await sendQuestionRequest();
     data = await readJsonResponse(response);
   }
 
   if (!response.ok) {
-    throw new Error(data.error?.message || "OpenAI question answering failed.");
+    throw new Error(data.error?.message || "LLM API question answering failed.");
   }
 
   const answerMarkdown = extractOutputText(data);
   if (!answerMarkdown) {
-    throw new Error("OpenAI returned an empty answer.");
+    throw new Error("LLM API returned an empty answer.");
   }
 
   rememberTranscriptContext(contextKey, data.id);
@@ -319,13 +413,7 @@ async function answerQuestionWithOpenAI(request: QuestionRequest): Promise<Quest
     videoId: request.video.videoId,
     answerMarkdown,
     model,
-    usage: data.usage
-      ? {
-          inputTokens: data.usage.input_tokens,
-          outputTokens: data.usage.output_tokens,
-          totalTokens: data.usage.total_tokens,
-        }
-      : undefined,
+    usage: mapUsage(data.usage),
   };
 }
 
