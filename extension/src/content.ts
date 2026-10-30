@@ -441,7 +441,7 @@ async function summarizeCurrentVideoWithOptions(
     includeTimestamps: settings.includeTimestamps,
   };
   const chapters = extractVideoChapters();
-  const optionsHash = hashOptions({ ...options, model: settings.openaiModel });
+  const optionsHash = hashOptions({ ...options, model: "gpt-6-luna" });
 
   const transcriptResult = transcriptOverride
     ? {

@@ -22,7 +22,7 @@ function setStatus(message: string): void {
 
 function updateAzureFieldsVisibility(): void {
   const isAzure = llmEndpointTypeSelect?.value === "azure";
-  const azureSection = document.querySelector("#azureSection");
+  const azureSection = document.querySelector<HTMLElement>("#azureSection");
   if (azureSection) {
     azureSection.style.display = isAzure ? "block" : "none";
   }

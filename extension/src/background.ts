@@ -38,6 +38,7 @@ type TranscriptContext = {
 
 const transcriptContexts = new Map<string, TranscriptContext>();
 const MAX_TRANSCRIPT_CONTEXTS = 20;
+const SUMMARY_MODEL = "gpt-6-luna";
 
 function timeoutSignal(timeoutMs: number): AbortSignal {
   const controller = new AbortController();
@@ -294,7 +295,7 @@ async function summarizeWithOpenAI(request: SummaryRequest): Promise<SummaryResp
   const body =
     apiKind === "chat_completions"
       ? {
-          model: settings.openaiModel || defaultSettings.openaiModel,
+          model: SUMMARY_MODEL,
           store: true,
           messages: [
             { role: "system", content: instructions },
@@ -302,7 +303,7 @@ async function summarizeWithOpenAI(request: SummaryRequest): Promise<SummaryResp
           ],
         }
       : {
-          model: settings.openaiModel || defaultSettings.openaiModel,
+          model: SUMMARY_MODEL,
           store: true,
           prompt_cache_key: `summary:${request.video.videoId}`,
           instructions,
@@ -332,7 +333,7 @@ async function summarizeWithOpenAI(request: SummaryRequest): Promise<SummaryResp
   return {
     videoId: request.video.videoId,
     summaryMarkdown,
-    model: settings.openaiModel || defaultSettings.openaiModel,
+    model: SUMMARY_MODEL,
     usage: mapUsage(data.usage),
   };
 }
